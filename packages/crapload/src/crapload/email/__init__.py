@@ -18,6 +18,7 @@ from crapload.email.mailbox import (
     StoredEmail,
     default_mailbox_store,
 )
+from crapload.email.templates import render_email_template
 
 __all__ = [
     "AsyncEmailDispatcher",
@@ -34,4 +35,5 @@ __all__ = [
     "SmartEmailBackend",
     "StoredEmail",
     "default_mailbox_store",
+    "render_email_template",
 ]

@@ -21,11 +21,15 @@ from crapload.http.exceptions import (
 from crapload.http.metrics import MetricsMiddleware, MetricsRegistry
 from crapload.http.middleware import (
     AllowedHostsMiddleware,
+    BodySizeLimitMiddleware,
     CallNext,
+    CORSMiddleware,
     CSRFMiddleware,
     ExceptionMiddleware,
     IdempotencyMiddleware,
+    MaintenanceMiddleware,
     Middleware,
+    QueryProfilerMiddleware,
     RequestLoggingMiddleware,
     SecurityHeadersMiddleware,
 )
@@ -33,7 +37,9 @@ from crapload.http.request import Receive, Request, Scope
 from crapload.http.response import HTMLResponse, JSONResponse, Response
 from crapload.http.router import Router
 from crapload.logging import get_logger, setup_logging
+from crapload.orm.fields import set_field_encryption_key
 from crapload.orm.queryset import set_default_db
+from crapload.orm.tenancy import set_multi_tenancy_enabled
 from crapload.signals import request_finished, request_started
 from crapload.utils.ulid import generate_ulid
 
@@ -96,6 +102,7 @@ class CraploadApp:
         presence: PresenceTracker | None = None,
         live_registry: LiveRegistry | None = None,
         rpc_dispatcher: RPCDispatcher | None = None,
+        auto_connect: bool = False,
     ) -> None:
         from crapload.live.view import LiveRegistry
         from crapload.wire.rpc import RPCDispatcher
@@ -103,15 +110,19 @@ class CraploadApp:
         from crapload.ws.presence import PresenceTracker
 
         self.settings = settings or Settings()
+        self._auto_connect = bool(auto_connect)
         self.router = router or Router()
         self.db = db
         self.redis = redis
         self.modules = modules
         self.metrics = metrics or MetricsRegistry()
         self.ws_hub = ws_hub or ChannelHub(metrics=self.metrics)
-        self.presence = presence or PresenceTracker(self.ws_hub)
+        self.presence = presence or PresenceTracker(self.ws_hub, redis=self.redis)
         self.live_registry = live_registry or LiveRegistry()
         self.rpc_dispatcher = rpc_dispatcher or RPCDispatcher(self)
+
+        set_field_encryption_key(self.settings.field_encryption_key or self.settings.secret_key)
+        set_multi_tenancy_enabled(self.settings.multi_tenancy_enabled)
 
         for live_name, live_cls in getattr(self.router, "live_views", {}).items():
             self.live_registry.register(live_name, live_cls)
@@ -124,8 +135,12 @@ class CraploadApp:
                 RequestLoggingMiddleware(),
                 MetricsMiddleware(self.metrics),
                 ExceptionMiddleware(),
+                BodySizeLimitMiddleware(),
+                CORSMiddleware(),
                 AllowedHostsMiddleware(),
                 SecurityHeadersMiddleware(),
+                MaintenanceMiddleware(),
+                QueryProfilerMiddleware(),
                 AuthMiddleware(),
                 I18nMiddleware(),
                 CSRFMiddleware(),
@@ -411,6 +426,31 @@ class CraploadApp:
         """Run application startup lifecycle hooks."""
         self.settings.validate()
         setup_logging(self.settings)
+        set_field_encryption_key(self.settings.field_encryption_key or self.settings.secret_key)
+        set_multi_tenancy_enabled(self.settings.multi_tenancy_enabled)
+        if self._auto_connect:
+            if self.db is None and self.settings.postgres_host:
+                from crapload.db.pool import DatabasePool
+
+                self.db = DatabasePool(
+                    self.settings.postgres_dsn,
+                    min_size=self.settings.database_pool_min,
+                    max_size=self.settings.database_pool_max,
+                )
+            if self.redis is None and self.settings.redis_host:
+                from crapload.redis import RedisClient
+
+                candidate_redis = RedisClient(self.settings.redis_url)
+                try:
+                    if await candidate_redis.ping():
+                        self.redis = candidate_redis
+                        self.ws_hub.bind_redis(self.redis)
+                        self.presence.bind_redis(self.redis)
+                    else:
+                        await candidate_redis.close()
+                except Exception as exc:
+                    _logger.warning("Valkey/Redis auto-connect deferred: %s", exc)
+                    await candidate_redis.close()
         if self.db is not None:
             await self.db.open()
             set_default_db(self.db)
@@ -440,8 +480,12 @@ class CraploadApp:
                     RequestLoggingMiddleware,
                     MetricsMiddleware,
                     ExceptionMiddleware,
+                    BodySizeLimitMiddleware,
+                    CORSMiddleware,
                     AllowedHostsMiddleware,
                     SecurityHeadersMiddleware,
+                    MaintenanceMiddleware,
+                    QueryProfilerMiddleware,
                     CSRFMiddleware,
                     IdempotencyMiddleware,
                 ),

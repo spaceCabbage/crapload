@@ -13,8 +13,10 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
+import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -46,6 +48,7 @@ from crapload.scaffold import (
 from crapload.testing.architecture import (
     check_app_slice_boundaries,
     check_framework_layer_boundaries,
+    check_skinny_views,
 )
 from crapload.testing.factories import Seeder, default_seeder_registry
 from crapload.version import VERSION
@@ -55,6 +58,12 @@ _PORT_LEAK_RE = re.compile(
     r"""^\s*-\s*["']?(?:0\.0\.0\.0:)?(?:\d+:)?(?:5432|6379)(?::(?:5432|6379))?["']?\s*$"""
 )
 _EXPLICIT_ZERO_PORT_RE = re.compile(r"0\.0\.0\.0:(?:5432|6379)\b")
+_SECRET_LEAK_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("Stripe live secret key", re.compile(r"\bsk_live_[A-Za-z0-9]{12,}")),
+    ("GitHub token", re.compile(r"\b(?:ghp|github_pat)_[A-Za-z0-9_]{16,}")),
+    ("AWS access key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+    ("Private key block", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----")),
+)
 
 
 class CLIError(RuntimeError):
@@ -63,8 +72,22 @@ class CLIError(RuntimeError):
 
 def _ensure_cwd_on_syspath(project_dir: Path) -> None:
     resolved = str(project_dir.resolve())
-    if resolved not in sys.path:
-        sys.path.insert(0, resolved)
+    if resolved in sys.path:
+        sys.path.remove(resolved)
+    sys.path.insert(0, resolved)
+
+    existing_server = sys.modules.get("server")
+    if existing_server is not None:
+        server_file = getattr(existing_server, "__file__", None)
+        server_paths = [str(p) for p in getattr(existing_server, "__path__", [])]
+        expected_dir = str((project_dir / "server").resolve())
+        belongs_here = (
+            server_file is not None and str(Path(server_file).resolve()).startswith(expected_dir)
+        ) or any(str(Path(p).resolve()).startswith(expected_dir) for p in server_paths)
+        if not belongs_here:
+            for mod_name in list(sys.modules):
+                if mod_name == "server" or mod_name.startswith("server."):
+                    sys.modules.pop(mod_name, None)
 
 
 def _import_object(target: str) -> Any:
@@ -401,6 +424,76 @@ def _run_doctor(project_dir: Path | str = ".") -> dict[str, Any]:
         }
     )
 
+    server_dir = root / "server"
+    skinny_violations = check_skinny_views(server_dir) if server_dir.is_dir() else []
+    checks.append(
+        {
+            "name": "architecture:skinny_views",
+            "status": "warn" if skinny_violations else "ok",
+            "detail": (
+                f"{len(skinny_violations)} fat-view mutation(s): {skinny_violations[0]}"
+                if skinny_violations
+                else "views delegate cleanly to services"
+            ),
+            "required": False,
+        }
+    )
+
+    secret_leaks: list[str] = []
+    scan_root = server_dir if server_dir.is_dir() else None
+    if scan_root is not None:
+        for py_file in sorted(scan_root.rglob("*.py")):
+            if py_file.name.startswith("test_"):
+                continue
+            rel_py = py_file.relative_to(root).as_posix()
+            text = py_file.read_text(encoding="utf-8", errors="ignore")
+            for label, pat in _SECRET_LEAK_PATTERNS:
+                if pat.search(text):
+                    secret_leaks.append(f"{rel_py} ({label})")
+    if secret_leaks:
+        ok = False
+    checks.append(
+        {
+            "name": "security:hardcoded_secrets",
+            "status": "error" if secret_leaks else "ok",
+            "detail": (
+                f"Detected hardcoded credential(s): {'; '.join(secret_leaks)}"
+                if secret_leaks
+                else "no hardcoded secrets found in server/"
+            ),
+            "required": True,
+        }
+    )
+
+    stack_file = root / "docker-stack.yml"
+    stack_issues: list[str] = []
+    if stack_file.is_file():
+        stack_txt = stack_file.read_text(encoding="utf-8")
+        if "  server:" in stack_txt:
+            srv_block = stack_txt.split("  server:", 1)[1].split("\n  worker:", 1)[0]
+            if "cap_drop:" not in srv_block or "ALL" not in srv_block:
+                stack_issues.append("server missing cap_drop: [ALL]")
+            if "user:" not in srv_block:
+                stack_issues.append("server missing non-root user")
+            if "/var/run/docker.sock" in srv_block:
+                stack_issues.append("server must never mount /var/run/docker.sock")
+    checks.append(
+        {
+            "name": "security:stack_hardening",
+            "status": "warn" if stack_issues else "ok",
+            "detail": (
+                "; ".join(stack_issues)
+                if stack_issues
+                else (
+                    "server non-root, cap_drop=ALL, socket-free"
+                    if stack_file.is_file()
+                    else "no docker-stack.yml in cwd"
+                )
+            ),
+            "required": False,
+        }
+    )
+
     checks.append(_check_git_hooks(root))
 
     for tool in ("git", "uv", "docker", "bun", "ruff"):
@@ -696,14 +789,250 @@ def _cmd_schema(args: argparse.Namespace) -> int:
 
 def _cmd_generate(args: argparse.Namespace) -> int:
     root = Path.cwd().resolve()
-    app, _ = _discover_app(args.app, project_dir=root)
-    ts_code = generate_backend_ts(app)
-    out_path = (
-        Path(args.out) if args.out else (root / "client" / "src" / "generated" / "backend.ts")
+
+    def _run_once() -> Path:
+        app, _ = _discover_app(args.app, project_dir=root)
+        ts_code = generate_backend_ts(app)
+        out_path = (
+            Path(args.out) if args.out else (root / "client" / "src" / "generated" / "backend.ts")
+        )
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(ts_code, encoding="utf-8")
+        print(f"Generated {out_path}")
+        return out_path
+
+    _run_once()
+    if not getattr(args, "watch", False):
+        return 0
+
+    def _snapshot_mtimes() -> dict[Path, int]:
+        src_dir = root / "server"
+        if not src_dir.is_dir():
+            return {}
+        return {
+            p: p.stat().st_mtime_ns for p in src_dir.rglob("*.py") if "__pycache__" not in p.parts
+        }
+
+    print("Watching server/**/*.py for @backend codegen changes (Ctrl+C to stop)...")
+    last_mtimes = _snapshot_mtimes()
+    try:
+        while True:
+            time.sleep(1.0)
+            current_mtimes = _snapshot_mtimes()
+            if current_mtimes != last_mtimes:
+                last_mtimes = current_mtimes
+                try:
+                    _run_once()
+                except Exception as exc:
+                    print(f"[generate:watch] Skipped regeneration: {exc}", file=sys.stderr)
+    except KeyboardInterrupt:
+        return 0
+
+
+async def _run_worker_loop(args: argparse.Namespace, settings: Settings) -> None:
+    from crapload.jobs import JobQueue, default_cron_scheduler, default_task_registry
+    from crapload.redis import RedisClient
+
+    pool = DatabasePool(settings.postgres_dsn, min_size=1, max_size=4)
+    await pool.open()
+    set_default_db(pool)
+
+    redis: RedisClient | None = None
+    if settings.redis_host:
+        candidate = RedisClient(settings.redis_url)
+        try:
+            if await candidate.ping():
+                redis = candidate
+            else:
+                await candidate.close()
+        except Exception:
+            await candidate.close()
+
+    stop_event = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        with contextlib.suppress(NotImplementedError):
+            loop.add_signal_handler(sig, stop_event.set)
+
+    jq = JobQueue(registry=default_task_registry)
+
+    async def _cron_loop() -> None:
+        while not stop_event.is_set():
+            try:
+                await default_cron_scheduler.run_due(queue=jq, db=pool, redis=redis)
+            except Exception as exc:
+                print(f"[worker:cron] Tick skipped: {exc}", file=sys.stderr)
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(stop_event.wait(), timeout=30.0)
+
+    async def _queue_loop() -> None:
+        while not stop_event.is_set():
+            try:
+                await jq.process_once(queue=args.queue, db=pool)
+            except Exception as exc:
+                print(f"[worker] Waiting for jobs table/DB: {exc}", file=sys.stderr)
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(
+                    stop_event.wait(), timeout=max(0.2, float(args.poll_interval))
+                )
+
+    tasks = [asyncio.create_task(_queue_loop())]
+    if args.cron:
+        tasks.append(asyncio.create_task(_cron_loop()))
+    print(
+        f"Crapload worker ready (queue={args.queue}, cron={args.cron}, redis={redis is not None})"
     )
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(ts_code, encoding="utf-8")
-    print(f"Generated {out_path}")
+    try:
+        await asyncio.gather(*tasks)
+    finally:
+        if redis is not None:
+            await redis.close()
+        await pool.close()
+        set_default_db(None)
+
+
+def _cmd_worker(args: argparse.Namespace) -> int:
+    root = Path.cwd().resolve()
+    _ensure_cwd_on_syspath(root)
+    settings = Settings.from_env(base_dir=root)
+    with contextlib.suppress(CLIError):
+        _, settings = _discover_app(None, project_dir=root)
+    asyncio.run(_run_worker_loop(args, settings))
+    return 0
+
+
+def _cmd_db(args: argparse.Namespace) -> int:
+    root = Path.cwd().resolve()
+    settings = Settings.from_env(base_dir=root)
+    action = args.db_action
+
+    if action == "shell":
+        psql = shutil.which("psql")
+        if psql:
+            return subprocess.run([psql, settings.postgres_dsn], check=False).returncode
+        docker = shutil.which("docker")
+        if docker:
+            return subprocess.run(
+                [
+                    docker,
+                    "compose",
+                    "exec",
+                    "postgres",
+                    "psql",
+                    "-U",
+                    settings.postgres_user,
+                    "-d",
+                    settings.postgres_db,
+                ],
+                cwd=root,
+                check=False,
+            ).returncode
+        raise CLIError("Neither 'psql' nor 'docker' is installed to open a DB shell.")
+
+    if action == "dump":
+        pg_dump = shutil.which("pg_dump")
+        if not pg_dump:
+            raise CLIError("'pg_dump' is not installed on host PATH.")
+        cmd = [pg_dump, settings.postgres_dsn]
+        if args.out:
+            out_path = Path(args.out)
+            out_path.write_bytes(subprocess.run(cmd, capture_output=True, check=True).stdout)
+            print(f"Wrote SQL dump to {out_path}")
+            return 0
+        return subprocess.run(cmd, check=False).returncode
+
+    if action == "reset":
+        if settings.environment in {"staging", "production"}:
+            raise CLIError(f"Refusing 'crapload db reset' in {settings.environment} environment.")
+        psql = shutil.which("psql")
+        if not psql:
+            raise CLIError("'psql' is required on PATH for 'crapload db reset'.")
+        res = subprocess.run(
+            [
+                psql,
+                settings.postgres_dsn,
+                "-c",
+                "DROP SCHEMA public CASCADE; CREATE SCHEMA public;",
+            ],
+            check=False,
+        )
+        if res.returncode != 0:
+            return res.returncode
+        mig_dir = _resolve_migrations_dir(None, root)
+        if mig_dir.is_dir():
+            asyncio.run(_run_migrate(settings, mig_dir))
+        print("Development database reset complete.")
+        return 0
+
+    raise CLIError(f"Unknown db subcommand: {action!r}")
+
+
+async def _toggle_maintenance(settings: Settings, action: str) -> int:
+    from crapload.redis import RedisClient
+
+    if not settings.redis_host:
+        raise CLIError("REDIS_HOST must be configured to toggle dynamic maintenance mode.")
+    client = RedisClient(settings.redis_url)
+    try:
+        if action == "on":
+            await client.set("crapload:maintenance", "1")
+            print("Maintenance mode ENABLED (crapload:maintenance=1)")
+        elif action == "off":
+            await client.delete("crapload:maintenance")
+            print("Maintenance mode DISABLED")
+        else:
+            raw = await client.get("crapload:maintenance")
+            val = raw.decode("utf-8") if isinstance(raw, bytes) else str(raw or "")
+            enabled = settings.maintenance_mode or val.strip().lower() in {"1", "true", "on", "yes"}
+            print(f"maintenance={'on' if enabled else 'off'}")
+        return 0
+    finally:
+        await client.close()
+
+
+def _cmd_manifest(args: argparse.Namespace) -> int:
+    from crapload.manifest import collect_app_manifest
+
+    payload = collect_app_manifest(args.app, project_dir=Path.cwd().resolve())
+    print(json.dumps(payload, indent=2, default=str))
+    return 0
+
+
+async def _pull_bugs_async(
+    settings: Settings,
+    *,
+    limit: int,
+    status: str,
+    output_dir: Path,
+) -> list[Path]:
+    from crapload.bugs import export_bugs_for_ai, list_bug_reports
+
+    pool = DatabasePool(settings.postgres_dsn, min_size=1, max_size=2)
+    await pool.open()
+    try:
+        bugs = await list_bug_reports(status=status, limit=limit, db=pool)
+        return export_bugs_for_ai(bugs, output_dir, data_dir=settings.data_dir)
+    finally:
+        await pool.close()
+
+
+def _cmd_pull_bugs(args: argparse.Namespace) -> int:
+    root = Path.cwd().resolve()
+    settings = Settings.from_env(base_dir=root)
+    output_dir = Path(args.output) if args.output else (settings.data_dir / "bugs_export")
+    exported = asyncio.run(
+        _pull_bugs_async(
+            settings,
+            limit=args.limit,
+            status=args.status or "",
+            output_dir=output_dir,
+        )
+    )
+    if not exported:
+        print("No bug reports found.")
+        return 0
+    for bug_dir in exported:
+        print(f"Exported bug report: {bug_dir}")
     return 0
 
 
@@ -824,6 +1153,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_gen = subparsers.add_parser("generate", help="Generate @backend TypeScript client")
     p_gen.add_argument("--app", default=None, help="ASGI app import path")
     p_gen.add_argument("--out", default=None, help="Output TypeScript file path")
+    p_gen.add_argument("--watch", action="store_true", help="Watch server/**/*.py for changes")
 
     p_fmt = subparsers.add_parser("format", help="Format Python and frontend sources")
     p_fmt.add_argument("--check", action="store_true", help="Check formatting without modifying")
@@ -857,6 +1187,37 @@ def build_parser() -> argparse.ArgumentParser:
         default="/var/run/docker.sock",
         help="Path to Docker Engine Unix socket",
     )
+
+    p_worker = subparsers.add_parser(
+        "worker", help="Run persistent PostgreSQL SKIP LOCKED job worker"
+    )
+    p_worker.add_argument("--queue", default="default", help="Job queue name")
+    p_worker.add_argument(
+        "--cron", action="store_true", help="Also schedule due CronScheduler jobs"
+    )
+    p_worker.add_argument(
+        "--poll-interval", type=float, default=1.0, help="Queue poll interval (seconds)"
+    )
+
+    p_db = subparsers.add_parser("db", help="Database utilities (shell, dump, reset)")
+    p_db.add_argument("db_action", choices=("shell", "dump", "reset"), help="DB action")
+    p_db.add_argument("--out", default=None, help="Output file path for 'dump'")
+
+    p_maint = subparsers.add_parser("maintenance", help="Toggle or check dynamic maintenance mode")
+    p_maint.add_argument("action", choices=("on", "off", "status"), nargs="?", default="status")
+
+    p_man = subparsers.add_parser("manifest", help="Emit single-call AI application manifest JSON")
+    p_man.add_argument("--app", default=None, help="ASGI app import path")
+    p_man.add_argument(
+        "--json", action="store_true", dest="as_json", help="Emit JSON (always JSON)"
+    )
+
+    p_bugs = subparsers.add_parser(
+        "pull-bugs", help="Export captured bug reports, screenshots, and logs for AI triage"
+    )
+    p_bugs.add_argument("--limit", type=int, default=20, help="Maximum bug reports to export")
+    p_bugs.add_argument("--status", default="", help="Filter by bug status (open/triaged/resolved)")
+    p_bugs.add_argument("--output", default=None, help="Target export directory")
 
     # ops script wrappers
     for ops_cmd in ("provision", "deploy", "backup", "restore", "swarm"):
@@ -1030,6 +1391,22 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
             )
             return 0
+
+        if args.command == "worker":
+            return _cmd_worker(args)
+
+        if args.command == "db":
+            return _cmd_db(args)
+
+        if args.command == "maintenance":
+            settings = Settings.from_env(base_dir=Path.cwd().resolve())
+            return asyncio.run(_toggle_maintenance(settings, args.action))
+
+        if args.command == "manifest":
+            return _cmd_manifest(args)
+
+        if args.command == "pull-bugs":
+            return _cmd_pull_bugs(args)
 
     except (CLIError, ScaffoldError, DockerError, ConfigError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

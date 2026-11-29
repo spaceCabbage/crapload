@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import AsyncGenerator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
@@ -12,6 +13,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 from crapload.db.dialect import quote_ident
+from crapload.db.profiler import current_profiler, record_query
 
 type Params = Sequence[Any] | Mapping[str, Any] | None
 
@@ -157,22 +159,31 @@ class DatabasePool:
 
     async def execute(self, sql: str, params: Params = None) -> int:
         """Execute a SQL statement and return the affected rowcount."""
+        t0 = time.perf_counter() if current_profiler() is not None else 0.0
         async with self.acquire() as conn:
             cur = await conn.execute(sql, params)
+            if t0:
+                record_query(sql, (time.perf_counter() - t0) * 1000.0)
             return cur.rowcount
 
     async def fetchone(self, sql: str, params: Params = None) -> dict[str, Any] | None:
         """Execute a SQL query and return the first row as a dict, or None."""
+        t0 = time.perf_counter() if current_profiler() is not None else 0.0
         async with self.acquire() as conn:
             cur = await conn.execute(sql, params)
             row = await cur.fetchone()
+            if t0:
+                record_query(sql, (time.perf_counter() - t0) * 1000.0)
             return dict(row) if row is not None else None
 
     async def fetchall(self, sql: str, params: Params = None) -> list[dict[str, Any]]:
         """Execute a SQL query and return all rows as a list of dicts."""
+        t0 = time.perf_counter() if current_profiler() is not None else 0.0
         async with self.acquire() as conn:
             cur = await conn.execute(sql, params)
             rows = await cur.fetchall()
+            if t0:
+                record_query(sql, (time.perf_counter() - t0) * 1000.0)
             return [dict(row) for row in rows]
 
     async def ping(self) -> bool:

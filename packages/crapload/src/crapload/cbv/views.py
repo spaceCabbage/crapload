@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import inspect
+import json
 from collections.abc import Awaitable, Callable, Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -17,6 +20,30 @@ if TYPE_CHECKING:
     from crapload.http.request import Request
     from crapload.orm.models import Model
     from crapload.orm.queryset import QuerySet
+
+
+def encode_cursor(sort_value: str, pk: str) -> str:
+    """Encode a keyset pagination cursor token as URL-safe base64 JSON."""
+    payload = json.dumps({"v": str(sort_value), "id": str(pk)}, separators=(",", ":")).encode(
+        "utf-8"
+    )
+    return base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
+
+
+def decode_cursor(token: str) -> tuple[str, str]:
+    """Decode a cursor created by ``encode_cursor`` or raise ``BadRequestError``."""
+    cleaned = token.strip()
+    if not cleaned:
+        raise BadRequestError("Empty pagination cursor", code="invalid_cursor")
+    padding = "=" * (-len(cleaned) % 4)
+    try:
+        raw = base64.urlsafe_b64decode(cleaned + padding).decode("utf-8")
+        data = json.loads(raw)
+        if not isinstance(data, dict) or "id" not in data:
+            raise ValueError("Missing id")
+        return str(data.get("v", "")), str(data["id"])
+    except (ValueError, UnicodeDecodeError, binascii.Error, json.JSONDecodeError) as exc:
+        raise BadRequestError("Invalid pagination cursor", code="invalid_cursor") from exc
 
 
 def _wrap_response(result: Any) -> Response:
@@ -139,6 +166,8 @@ class GenericAPIView(APIView):
     lookup_field: str = "id"
     lookup_url_kwarg: str | None = None
     page_size: int = 20
+    pagination_mode: str = "offset"
+    cursor_field: str = "id"
     invalidate_channels: Sequence[str] = ()
 
     def get_invalidate_channels(self) -> Sequence[str]:
@@ -224,11 +253,43 @@ class GenericAPIView(APIView):
 
     async def _paginated_response(self, request: Request) -> JSONResponse:
         try:
-            page_num = int(request.query_params.get("page", "1"))
             size = int(request.query_params.get("page_size", str(self.page_size)))
         except ValueError as exc:
+            raise BadRequestError("Invalid page_size parameter") from exc
+        if size < 1:
+            raise BadRequestError("Pagination parameters must be >= 1")
+
+        cursor_token = request.query_params.get("cursor", "").strip()
+        mode = request.query_params.get("pagination", self.pagination_mode).strip().lower()
+        if cursor_token or mode == "cursor":
+            qs = self.get_queryset(request)
+            if cursor_token:
+                cursor_val, cursor_pk = decode_cursor(cursor_token)
+                filter_val = cursor_val if cursor_val else cursor_pk
+                qs = qs.filter(**{f"{self.cursor_field}__lt": filter_val})
+            db = getattr(getattr(request, "app", None), "db", None)
+            rows = await qs.limit(size + 1).all(db=db)
+            has_more = len(rows) > size
+            items_slice = rows[:size]
+            next_cursor: str | None = None
+            if has_more and items_slice:
+                last = items_slice[-1]
+                sort_val = getattr(last, self.cursor_field, None) or getattr(last, "pk", "")
+                next_cursor = encode_cursor(str(sort_val), str(getattr(last, "pk", sort_val)))
+            return JSONResponse(
+                {
+                    "items": [self.serialize(item) for item in items_slice],
+                    "next_cursor": next_cursor,
+                    "has_more": has_more,
+                    "page_size": size,
+                }
+            )
+
+        try:
+            page_num = int(request.query_params.get("page", "1"))
+        except ValueError as exc:
             raise BadRequestError("Invalid pagination parameters") from exc
-        if page_num < 1 or size < 1:
+        if page_num < 1:
             raise BadRequestError("Pagination parameters must be >= 1")
 
         page = await self.get_queryset(request).paginate(page=page_num, page_size=size)

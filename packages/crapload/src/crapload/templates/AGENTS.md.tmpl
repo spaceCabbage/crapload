@@ -13,7 +13,9 @@ Always prefer `make` / `crapload` over raw `docker compose` or ad-hoc scripts:
 - `make setup` — Create `.env` with CSPRNG `SECRET_KEY`, sync deps, activate git hooks, build containers.
 - `make up` / `make up ts` — Start stack locally (`127.0.0.1`) or over Tailnet (`tailscale0`).
 - `make down` / `make restart` — Stop or restart app containers.
-- `make logs [s|c|r|d]` — Tail logs (`s`=server, `c`=client/SSR, `r`=redis, `d`=caddy).
+- `make logs [s|c|r|d|w]` — Follow container logs (`s`=server, `c`=client/SSR, `r`=valkey, `d`=caddy, `w`=worker).
+- `make pull-bugs` — Export captured bug reports, screenshots, console/network traces & correlated server logs to `data/bugs_export/`.
+- MCP servers (`.agents/plugins/crapload-app/mcp_config.json`): BOTH `crapload mcp` (`crapload_logs` for redacted app+Docker logs, `crapload_manifest`, `crapload_doctor`, `crapload_routes`, `crapload_schema`) and headless `playwright` MCP (`npx -y @playwright/mcp@latest --ignore-https-errors`) are preconfigured.
 - `make migrations` / `make migrate` / `make rollback` — Django-style schema diff & transactional SQL migrations.
 - `make superuser` / `make seed` — Create admin user or run idempotent seeders.
 - `make test` / `make lint` — Run pytest + ruff + vue-tsc checks.
@@ -42,4 +44,5 @@ Dev-only browser tools (disabled in production): `/dev/showcase`, `/dev/mailbox`
 - Registration & password reset are toggled via `AUTH_ALLOW_REGISTRATION` / `AUTH_ALLOW_PASSWORD_RESET` in `.env`.
 - Never expose Postgres (`5432`) or Redis (`6379`) on `0.0.0.0`.
 - Use `.agents/skills/` and `.agents/plugins/crapload-app/` (`crapload mcp`) when enabled.
+- Pre-approved safe commands: `.claude/settings.json` auto-approves safe routine commands (`make check`, `make test`, `make status`, `make logs`, `make pull-bugs`, `uv run pytest`, `uv run crapload ...`) and denies destructive ones (`rm -rf`, `sudo`, `make purge`, `git push --force`). For Antigravity CLI, merge `.agents/permissions.example.json` into `~/.gemini/antigravity-cli/settings.json` or configure via `/permissions`.
 - Follow Conventional Commits (`feat(...)`, `fix(...)`, `docs(...)`, `ops(...)`, `test(...)`). Keep this `AGENTS.md` under 24,000 bytes.

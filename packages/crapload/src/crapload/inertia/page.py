@@ -6,6 +6,7 @@ import html
 import inspect
 import json
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from crapload.cbv.views import APIView
@@ -22,6 +23,56 @@ _JSON_SCRIPT_TRANS = str.maketrans({"<": "\\u003c", ">": "\\u003e", "&": "\\u002
 def _escape_script_json(payload: Any) -> str:
     raw = json.dumps(payload, default=_json_default, ensure_ascii=False, separators=(",", ":"))
     return raw.translate(_JSON_SCRIPT_TRANS)
+
+
+def _render_client_tags(request: Request, nonce_attr: str) -> str:
+    """Emit Vite HMR scripts in debug development or hashed manifest assets in production."""
+    app = getattr(request, "app", None)
+    settings = getattr(app, "settings", None) if app is not None else None
+    if settings is None:
+        return ""
+
+    if settings.environment == "development" and settings.debug:
+        return (
+            f'  <script type="module"{nonce_attr} src="/@vite/client"></script>\n'
+            f'  <script type="module"{nonce_attr} src="/src/main.ts"></script>\n'
+        )
+
+    candidates = [
+        settings.static_root / ".vite" / "manifest.json",
+        settings.base_dir / "staticfiles" / ".vite" / "manifest.json",
+        settings.base_dir / "client" / "dist" / ".vite" / "manifest.json",
+        Path("/srv/static/.vite/manifest.json"),
+    ]
+    manifest_data: dict[str, Any] | None = None
+    for cand in candidates:
+        if cand.is_file():
+            try:
+                manifest_data = json.loads(cand.read_text(encoding="utf-8"))
+                break
+            except Exception:
+                continue
+    if not isinstance(manifest_data, dict):
+        return ""
+
+    entry = manifest_data.get("src/main.ts")
+    if not isinstance(entry, dict):
+        entry = next(
+            (v for v in manifest_data.values() if isinstance(v, dict) and v.get("isEntry")),
+            None,
+        )
+    if not isinstance(entry, dict):
+        return ""
+
+    tags: list[str] = []
+    for css_path in entry.get("css") or ():
+        safe_css = html.escape(str(css_path).lstrip("/"), quote=True)
+        tags.append(f'  <link rel="stylesheet" href="/{safe_css}">\n')
+    file_path = entry.get("file")
+    if file_path:
+        safe_js = html.escape(str(file_path).lstrip("/"), quote=True)
+        tags.append(f'  <script type="module"{nonce_attr} src="/{safe_js}"></script>\n')
+    return "".join(tags)
 
 
 @dataclass(slots=True)
@@ -152,6 +203,7 @@ class PageView(APIView):
 
         head_html = head_meta.render_html(nonce=nonce)
         safe_page_json = _escape_script_json(page_payload)
+        client_tags = _render_client_tags(request, nonce_attr)
 
         document = (
             "<!DOCTYPE html>\n"
@@ -159,11 +211,13 @@ class PageView(APIView):
             "<head>\n"
             '  <meta charset="utf-8">\n'
             '  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">\n'
+            "  <link rel=\"icon\" type=\"image/svg+xml\" href=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%234f46e5'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-size='18' font-family='sans-serif' font-weight='bold' fill='white'%3EC%3C/text%3E%3C/svg%3E\">\n"
             f"  {head_html}{ssr_head}\n"
             "</head>\n"
             "<body>\n"
             f'  <div id="app">{app_inner}</div>\n'
             f'  <script id="__crapload_page__" type="application/json"{nonce_attr}>{safe_page_json}</script>\n'
+            f"{client_tags}"
             "</body>\n"
             "</html>\n"
         )

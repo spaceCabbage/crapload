@@ -1033,6 +1033,7 @@ def _nav_items(prefix: str, site: AdminSite) -> list[tuple[str, str, str]]:
         ("Users & RBAC", f"{base}/users", "access"),
         ("Sessions", f"{base}/sessions", "access"),
         ("Jobs & Cron", f"{base}/jobs", "ops"),
+        ("Analytics", f"{base}/analytics", "ops"),
         ("Feature Flags", f"{base}/flags", "ops"),
         ("Mail", f"{base}/mail", "ops"),
         ("Audit Log", f"{base}/audit", "security"),
@@ -2325,6 +2326,44 @@ def admin_router(site: AdminSite | None = None, prefix: str = "/admin") -> Route
             body_html=_render_kv_table(data["items"], "No AI usage records logged."),
         )
 
+    async def analytics_handler(request: Request) -> Response:
+        await guard.authorize(request)
+        _app, _settings, db, _redis, _metrics = _resolve_context(request)
+        analytics_mod = _safe_import("crapload.analytics")
+        summary: dict[str, Any] = {
+            "days": 7,
+            "total_events": 0,
+            "unique_visitors": 0,
+            "top_paths": [],
+            "top_events": [],
+        }
+        if analytics_mod is not None and hasattr(analytics_mod, "summarize_analytics"):
+            with contextlib.suppress(Exception):
+                summary = await analytics_mod.summarize_analytics(db=db, days=7)
+        if _wants_json(request):
+            return JSONResponse(summary)
+        cards = (
+            '<div class="grid">'
+            f'<div class="card"><h3>Events (7d)</h3><div class="metric-val">{int(summary["total_events"])}</div></div>'
+            f'<div class="card"><h3>Unique Visitors (7d)</h3><div class="metric-val">{int(summary["unique_visitors"])}</div></div>'
+            "</div>"
+        )
+        body = SafeHTML(
+            cards
+            + '<h2 style="font-size:1rem;margin:1rem 0 0.5rem;">Top Paths</h2>'
+            + _render_kv_table(list(summary.get("top_paths") or []), "No pageviews tracked.")
+            + '<h2 style="font-size:1rem;margin:1rem 0 0.5rem;">Top Events</h2>'
+            + _render_kv_table(list(summary.get("top_events") or []), "No events tracked.")
+        )
+        return _render_shell(
+            request,
+            site=target_site,
+            prefix=clean_prefix,
+            title="First-Party Analytics",
+            active_path=_p("/analytics"),
+            body_html=body,
+        )
+
     # -- Register routes in conflict-free order --------------------------
     if clean_prefix:
         router.path(clean_prefix, overview_handler, name="admin:overview_noslash", methods=["GET"])
@@ -2386,6 +2425,7 @@ def admin_router(site: AdminSite | None = None, prefix: str = "/admin") -> Route
     router.path(_p("/webhooks"), webhooks_handler, name="admin:webhooks", methods=["GET"])
     router.path(_p("/billing"), billing_handler, name="admin:billing", methods=["GET"])
     router.path(_p("/ai"), ai_handler, name="admin:ai", methods=["GET"])
+    router.path(_p("/analytics"), analytics_handler, name="admin:analytics", methods=["GET"])
 
     return router
 

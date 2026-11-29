@@ -6,6 +6,7 @@ import contextlib
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+from crapload.auth.lockout import AccountLockout, default_account_lockout
 from crapload.auth.models import EmailToken, PersonalAccessToken, Session
 from crapload.auth.sessions import SessionManager, _resolve_default_db_or_none, serialize_user
 from crapload.cbv import AllowAny, APIView, EmailStr, IsAuthenticated, Schema
@@ -21,6 +22,7 @@ from crapload.http.exceptions import (
     ForbiddenError,
     NotFoundError,
     ServiceUnavailableError,
+    TooManyRequestsError,
     UnauthorizedError,
     ValidationFailedError,
 )
@@ -153,23 +155,49 @@ class LoginView(APIView):
     throttle_classes = (LoginRateThrottle,)
     input_schema = LoginSchema
     session_manager = SessionManager()
+    lockout: AccountLockout | None = None
+
+    def _get_lockout(self, settings: Settings) -> AccountLockout:
+        if self.lockout is not None:
+            return self.lockout
+        if (
+            settings.auth_max_failed_logins == default_account_lockout.max_attempts
+            and settings.auth_lockout_seconds == default_account_lockout.lockout_seconds
+        ):
+            return default_account_lockout
+        return AccountLockout(
+            max_attempts=settings.auth_max_failed_logins,
+            lockout_seconds=settings.auth_lockout_seconds,
+        )
 
     async def post(self, request: Request, **kwargs: Any) -> Response:
         settings, db, redis = _app_context(request)
         pool = _require_db(db)
         payload = LoginSchema.validate(await request.json())
         email = str(payload.email).strip().lower()
+        lockout = self._get_lockout(settings)
+
+        locked, retry_after = await lockout.is_locked(email, redis=redis)
+        if locked:
+            raise TooManyRequestsError(
+                "Account temporarily locked due to repeated failed logins",
+                code="account_locked",
+                retry_after=retry_after,
+            )
 
         user = await User.objects.filter(email__iexact=email).first(db=pool)
         if user is None or not user.check_password(payload.password):
+            _attempts, now_locked = await lockout.record_failure(email, redis=redis)
             await user_login_failed.send_robust(
                 LoginView,
                 request=request,
                 email=email,
                 user=user,
-                reason="invalid_credentials",
+                reason="account_locked" if now_locked else "invalid_credentials",
             )
             raise UnauthorizedError("Invalid email or password", code="invalid_credentials")
+
+        await lockout.reset(email, redis=redis)
 
         if not user.is_active:
             await user_login_failed.send_robust(

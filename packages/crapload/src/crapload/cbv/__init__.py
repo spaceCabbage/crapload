@@ -33,6 +33,8 @@ from crapload.cbv.views import (
     ListCreateView,
     ResourceView,
     RetrieveUpdateDestroyView,
+    decode_cursor,
+    encode_cursor,
 )
 
 __all__ = [
@@ -61,6 +63,8 @@ __all__ = [
     "ScopedRateThrottle",
     "UserRateThrottle",
     "check_permissions",
+    "decode_cursor",
+    "encode_cursor",
     "generate_openapi_spec",
     "parse_rate",
     "render_openapi_docs_html",

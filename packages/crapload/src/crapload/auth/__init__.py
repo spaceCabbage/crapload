@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from crapload.auth.lockout import AccountLockout, default_account_lockout
 from crapload.auth.models import (
     EmailToken,
     OAuthAccount,
@@ -41,6 +42,20 @@ from crapload.auth.sessions import (
     SessionManager,
     serialize_user,
 )
+from crapload.auth.totp import (
+    TOTPConfirmView,
+    TOTPDevice,
+    TOTPDisableView,
+    TOTPSetupView,
+    TOTPVerifyView,
+    build_otpauth_uri,
+    consume_recovery_code,
+    generate_recovery_codes,
+    generate_totp_code,
+    generate_totp_secret,
+    hash_recovery_code,
+    verify_totp_code,
+)
 from crapload.auth.views import (
     APITokenView,
     EmailVerifyView,
@@ -57,6 +72,7 @@ from crapload.auth.views import (
 
 __all__ = [
     "APITokenView",
+    "AccountLockout",
     "AuthMiddleware",
     "AuthenticatorData",
     "EmailToken",
@@ -85,17 +101,30 @@ __all__ = [
     "Session",
     "SessionManager",
     "SessionsView",
+    "TOTPConfirmView",
+    "TOTPDevice",
+    "TOTPDisableView",
+    "TOTPSetupView",
+    "TOTPVerifyView",
     "WebAuthnBeginLoginView",
     "WebAuthnBeginRegisterView",
     "WebAuthnCredential",
     "WebAuthnFinishLoginView",
     "WebAuthnFinishRegisterView",
+    "build_otpauth_uri",
+    "consume_recovery_code",
     "decode_cbor",
+    "default_account_lockout",
     "generate_pkce_pair",
+    "generate_recovery_codes",
+    "generate_totp_code",
+    "generate_totp_secret",
     "get_oauth_provider",
+    "hash_recovery_code",
     "parse_authenticator_data",
     "parse_cose_key",
     "serialize_user",
     "sign_oauth_state",
     "unsign_oauth_state",
+    "verify_totp_code",
 ]

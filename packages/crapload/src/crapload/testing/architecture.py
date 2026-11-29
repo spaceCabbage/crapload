@@ -35,18 +35,84 @@ _FORBIDDEN_LAYER_IMPORTS: dict[str, frozenset[str]] = {
         {"utils", "config", "logging", "signals", "modules", "db", "redis", "orm", "http", "cbv"}
     ),
     "utils": frozenset(
-        {"config", "logging", "signals", "modules", "db", "redis", "orm", "http", "cbv", "swarm"}
+        {
+            "config",
+            "logging",
+            "signals",
+            "modules",
+            "db",
+            "redis",
+            "orm",
+            "http",
+            "cbv",
+            "swarm",
+            "cache",
+            "seo",
+            "analytics",
+            "manifest",
+        }
     ),
     "config": frozenset(
-        {"logging", "signals", "modules", "db", "redis", "orm", "http", "cbv", "swarm"}
+        {
+            "logging",
+            "signals",
+            "modules",
+            "db",
+            "redis",
+            "orm",
+            "http",
+            "cbv",
+            "swarm",
+            "cache",
+            "seo",
+            "analytics",
+            "manifest",
+        }
     ),
-    "logging": frozenset({"db", "redis", "orm", "http", "cbv", "swarm"}),
-    "signals": frozenset({"db", "redis", "orm", "http", "cbv", "swarm"}),
-    "modules": frozenset({"orm", "http", "cbv", "swarm"}),
-    "db": frozenset({"orm", "migrate", "rbac", "http", "cbv", "admin", "billing", "swarm"}),
-    "redis": frozenset({"orm", "migrate", "rbac", "http", "cbv", "admin", "billing", "swarm"}),
-    "orm": frozenset({"migrate", "rbac", "http", "cbv", "admin", "billing", "swarm"}),
-    "swarm": frozenset({"orm", "migrate", "rbac", "http", "cbv", "admin", "billing"}),
+    "logging": frozenset(
+        {"db", "redis", "orm", "http", "cbv", "swarm", "cache", "seo", "analytics"}
+    ),
+    "signals": frozenset(
+        {"db", "redis", "orm", "http", "cbv", "swarm", "cache", "seo", "analytics"}
+    ),
+    "modules": frozenset({"orm", "http", "cbv", "swarm", "cache", "seo", "analytics"}),
+    "db": frozenset(
+        {
+            "orm",
+            "migrate",
+            "rbac",
+            "http",
+            "cbv",
+            "admin",
+            "billing",
+            "swarm",
+            "cache",
+            "seo",
+            "analytics",
+        }
+    ),
+    "redis": frozenset(
+        {
+            "orm",
+            "migrate",
+            "rbac",
+            "http",
+            "cbv",
+            "admin",
+            "billing",
+            "swarm",
+            "cache",
+            "seo",
+            "analytics",
+        }
+    ),
+    "orm": frozenset(
+        {"migrate", "rbac", "http", "cbv", "admin", "billing", "swarm", "cache", "seo", "bugs"}
+    ),
+    "swarm": frozenset({"orm", "migrate", "rbac", "http", "cbv", "admin", "billing", "bugs"}),
+    "cache": frozenset({"orm", "migrate", "rbac", "http", "cbv", "admin", "billing", "bugs"}),
+    "seo": frozenset({"admin", "billing", "bugs"}),
+    "bugs": frozenset({"admin", "billing", "swarm"}),
 }
 
 _PRIVATE_SLICE_SUBMODULES: frozenset[str] = frozenset({"views", "routes", "admin", "models"})
@@ -183,8 +249,42 @@ def check_app_slice_boundaries(apps_root: Path | str) -> list[str]:
     return violations
 
 
+_DIRECT_WRITE_CALLS = frozenset({"create", "update", "delete", "execute", "fetchone", "fetchall"})
+
+
+def check_skinny_views(server_root: Path | str) -> list[str]:
+    """Flag direct ORM writes or raw DB SQL calls inside ``views.py`` (use ``services.py``)."""
+    root = Path(server_root).resolve()
+    if not root.is_dir():
+        return []
+    violations: list[str] = []
+    for view_file in sorted(root.rglob("views.py")):
+        rel_posix = view_file.relative_to(root).as_posix()
+        try:
+            tree = ast.parse(view_file.read_text(encoding="utf-8"), filename=rel_posix)
+        except SyntaxError as exc:
+            violations.append(f"{rel_posix}:{exc.lineno}: syntax error ({exc.msg})")
+            continue
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            if isinstance(func, ast.Attribute) and func.attr in _DIRECT_WRITE_CALLS:
+                # Match *.objects.<create|update|delete>(...) or <db|pool>.<execute|...>(...)
+                owner = func.value
+                is_objects_write = isinstance(owner, ast.Attribute) and owner.attr == "objects"
+                is_raw_db = isinstance(owner, ast.Name) and owner.id in {"db", "pool"}
+                if is_objects_write or is_raw_db:
+                    violations.append(
+                        f"{rel_posix}:{node.lineno}: direct data mutation '{func.attr}()' in "
+                        "views.py; move business logic into services.py"
+                    )
+    return violations
+
+
 __all__ = [
     "BANNED_THIRD_PARTY_MODULES",
     "check_app_slice_boundaries",
     "check_framework_layer_boundaries",
+    "check_skinny_views",
 ]

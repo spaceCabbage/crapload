@@ -161,13 +161,22 @@ def tail_logs(
     log_path: Path | str,
     lines: int = 100,
     level: str | None = None,
+    request_id: str | None = None,
 ) -> list[dict[str, Any] | str]:
-    """Read the last ``lines`` log entries from ``log_path``, optionally filtered by ``level``."""
+    """Read the last ``lines`` log entries from ``log_path`` (file or dir), filtered by level/request_id."""
     path = Path(log_path)
+    if path.is_dir():
+        jsonl_files = sorted(path.glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
+        path = (
+            path / "app.jsonl"
+            if (path / "app.jsonl").is_file()
+            else (jsonl_files[0] if jsonl_files else path)
+        )
     if lines <= 0 or not path.is_file():
         return []
 
     target_level = level.upper() if level else None
+    target_req = request_id.strip() if request_id else None
     window: deque[dict[str, Any] | str] = deque(maxlen=lines)
 
     with path.open("r", encoding="utf-8", errors="replace") as fp:
@@ -190,6 +199,13 @@ def tail_logs(
                     if str(entry.get("level", "")).upper() != target_level:
                         continue
                 elif target_level not in entry.upper():
+                    continue
+
+            if target_req is not None:
+                if isinstance(entry, dict):
+                    if str(entry.get("request_id", "")) != target_req:
+                        continue
+                elif target_req not in entry:
                     continue
 
             window.append(entry)

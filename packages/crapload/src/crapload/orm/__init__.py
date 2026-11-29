@@ -2,6 +2,7 @@
 
 from crapload.orm.fields import (
     EmailField,
+    EncryptedField,
     Field,
     ForeignKey,
     JSONField,
@@ -9,6 +10,8 @@ from crapload.orm.fields import (
     SearchVectorField,
     ValidationError,
     VectorField,
+    get_field_encryption_key,
+    set_field_encryption_key,
 )
 from crapload.orm.models import (
     BaseModel,
@@ -29,12 +32,21 @@ from crapload.orm.queryset import (
     get_default_db,
     set_default_db,
 )
+from crapload.orm.tenancy import (
+    TenantAwareModel,
+    get_current_tenant_id,
+    is_multi_tenancy_enabled,
+    set_current_tenant_id,
+    set_multi_tenancy_enabled,
+    tenant_context,
+)
 
 __all__ = [
     "BaseModel",
     "ConcurrencyError",
     "DoesNotExist",
     "EmailField",
+    "EncryptedField",
     "Field",
     "ForeignKey",
     "JSONField",
@@ -49,9 +61,17 @@ __all__ = [
     "QuerySet",
     "SearchVectorField",
     "SoftDeleteModel",
+    "TenantAwareModel",
     "ValidationError",
     "VectorField",
     "VersionedModel",
+    "get_current_tenant_id",
     "get_default_db",
+    "get_field_encryption_key",
+    "is_multi_tenancy_enabled",
+    "set_current_tenant_id",
     "set_default_db",
+    "set_field_encryption_key",
+    "set_multi_tenancy_enabled",
+    "tenant_context",
 ]

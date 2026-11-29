@@ -157,11 +157,13 @@ class Settings:
 
     project_name: str = "crapload"
     version: str = VERSION
+    app_version: str = "0.1.0"
     environment: str = "development"
     debug: bool = True
     domain: str = "localhost"
     secret_key: str = "crapload-insecure-dev-key-change-me"
     base_dir: Path = field(default_factory=lambda: Path("."))
+    multi_tenancy_enabled: bool = True
 
     server_host: str = "127.0.0.1"
     server_port: int = 8000
@@ -196,6 +198,9 @@ class Settings:
     allowed_hosts: list[str] = field(default_factory=list)
     trusted_origins: list[str] = field(default_factory=list)
     admin_allowed_ips: list[str] = field(default_factory=list)
+    ts_serve_host: str = ""
+    lan_host: str = ""
+    tunnel_host: str = ""
 
     enabled_modules: list[str] = field(default_factory=lambda: list(_DEFAULT_ENABLED_MODULES))
     auth_allow_registration: bool = False
@@ -246,11 +251,21 @@ class Settings:
     stripe_success_path: str = "/api/billing/success"
     stripe_cancel_path: str = "/billing/cancel"
 
-    ai_provider: str = "openai"
+    ai_provider: str = "gemini"
+    ai_model: str = ""
     openai_api_key: str = ""
     anthropic_api_key: str = ""
     gemini_api_key: str = ""
     ollama_base_url: str = "http://127.0.0.1:11434"
+
+    field_encryption_key: str = ""
+    cors_allowed_origins: list[str] = field(default_factory=list)
+    cors_allow_credentials: bool = True
+    auth_max_failed_logins: int = 5
+    auth_lockout_seconds: int = 900
+    maintenance_mode: bool = False
+    max_request_body_bytes: int = 10 * 1024 * 1024
+    strict_n1_check: bool = False
 
     alert_webhook_url: str = ""
     alert_slack_webhook_url: str = ""
@@ -303,6 +318,18 @@ class Settings:
                 )
             elif self.domain:
                 self.trusted_origins = [f"https://{self.domain}"]
+        if self.environment == "development":
+            extra_hosts = [
+                host.strip()
+                for host in (self.ts_serve_host, self.lan_host, self.tunnel_host)
+                if host and host.strip() and not host.strip().endswith(".invalid")
+            ]
+            if extra_hosts:
+                self.allowed_hosts = _dedupe([*self.allowed_hosts, *extra_hosts])
+                extra_origins = [f"https://{h}" for h in extra_hosts]
+                if self.lan_host and not self.lan_host.strip().endswith(".invalid"):
+                    extra_origins.append(f"http://{self.lan_host.strip()}")
+                self.trusted_origins = _dedupe([*self.trusted_origins, *extra_origins])
 
     @property
     def data_dir(self) -> Path:
@@ -383,11 +410,13 @@ class Settings:
 
         def get_int(key: str, default: int) -> int:
             raw = merged.get(key)
-            return int(raw) if raw is not None and raw.strip() != "" else default
+            cleaned = _parse_unquoted_value(raw) if raw is not None else ""
+            return int(cleaned) if cleaned else default
 
         def get_bool(key: str, default: bool) -> bool:
             raw = merged.get(key)
-            return _parse_bool(raw) if raw is not None and raw.strip() != "" else default
+            cleaned = _parse_unquoted_value(raw) if raw is not None else ""
+            return _parse_bool(cleaned) if cleaned else default
 
         def get_path(key: str) -> Path | None:
             raw = merged.get(key, "").strip()
@@ -422,14 +451,24 @@ class Settings:
             else [default_locale]
         )
 
+        version_file = resolved_base / "VERSION"
+        file_app_version = (
+            version_file.read_text(encoding="utf-8").strip() or "0.1.0"
+            if version_file.is_file()
+            else "0.1.0"
+        )
+
         return cls(
             project_name=get_str("PROJECT_NAME", "crapload"),
             version=get_str("VERSION", VERSION),
+            app_version=get_str("APP_VERSION", get_str("VERSION", file_app_version)).strip()
+            or "0.1.0",
             environment=environment,
             debug=debug,
             domain=get_str("DOMAIN", "localhost"),
             secret_key=get_str("SECRET_KEY", "crapload-insecure-dev-key-change-me"),
             base_dir=resolved_base,
+            multi_tenancy_enabled=get_bool("MULTI_TENANCY_ENABLED", True),
             server_host=get_str("SERVER_HOST", "127.0.0.1"),
             server_port=get_int("SERVER_PORT", 8000),
             bind_ip=get_str("BIND_IP", "127.0.0.1"),
@@ -458,6 +497,9 @@ class Settings:
             allowed_hosts=allowed_hosts,
             trusted_origins=trusted_origins,
             admin_allowed_ips=admin_allowed_ips,
+            ts_serve_host=get_str("TS_SERVE_HOST", "").strip(),
+            lan_host=get_str("LAN_HOST", "").strip(),
+            tunnel_host=get_str("TUNNEL_HOST", "").strip(),
             enabled_modules=enabled_modules,
             auth_allow_registration=get_bool("AUTH_ALLOW_REGISTRATION", False),
             auth_allow_password_reset=get_bool("AUTH_ALLOW_PASSWORD_RESET", False),
@@ -499,11 +541,24 @@ class Settings:
             stripe_webhook_secret=get_str("STRIPE_WEBHOOK_SECRET", ""),
             stripe_success_path=get_str("STRIPE_SUCCESS_PATH", "/api/billing/success"),
             stripe_cancel_path=get_str("STRIPE_CANCEL_PATH", "/billing/cancel"),
-            ai_provider=get_str("AI_PROVIDER", "openai"),
+            ai_provider=get_str("AI_PROVIDER", "gemini").strip().lower() or "gemini",
+            ai_model=get_str("AI_MODEL", "").strip(),
             openai_api_key=get_str("OPENAI_API_KEY", ""),
             anthropic_api_key=get_str("ANTHROPIC_API_KEY", ""),
             gemini_api_key=get_str("GEMINI_API_KEY", ""),
             ollama_base_url=get_str("OLLAMA_BASE_URL", "http://127.0.0.1:11434"),
+            field_encryption_key=get_str("FIELD_ENCRYPTION_KEY", ""),
+            cors_allowed_origins=(
+                _parse_csv(merged["CORS_ALLOWED_ORIGINS"])
+                if "CORS_ALLOWED_ORIGINS" in merged
+                else []
+            ),
+            cors_allow_credentials=get_bool("CORS_ALLOW_CREDENTIALS", True),
+            auth_max_failed_logins=get_int("AUTH_MAX_FAILED_LOGINS", 5),
+            auth_lockout_seconds=get_int("AUTH_LOCKOUT_SECONDS", 900),
+            maintenance_mode=get_bool("MAINTENANCE_MODE", False),
+            max_request_body_bytes=get_int("MAX_REQUEST_BODY_BYTES", 10 * 1024 * 1024),
+            strict_n1_check=get_bool("STRICT_N1_CHECK", False),
             alert_webhook_url=get_str("ALERT_WEBHOOK_URL", ""),
             alert_slack_webhook_url=get_str("ALERT_SLACK_WEBHOOK_URL", ""),
             alert_discord_webhook_url=get_str("ALERT_DISCORD_WEBHOOK_URL", ""),

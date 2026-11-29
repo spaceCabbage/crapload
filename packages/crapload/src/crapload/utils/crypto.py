@@ -8,6 +8,7 @@ import hashlib
 import hmac
 import secrets
 import time
+from collections.abc import Sequence
 
 
 class SignatureError(ValueError):
@@ -146,3 +147,82 @@ def unsign_value(
         return raw.decode("utf-8")
     except (ValueError, UnicodeDecodeError, binascii.Error) as exc:
         raise SignatureError("Corrupted signed payload") from exc
+
+
+def _derive_aead_keys(secret: str, salt: str) -> tuple[bytes, bytes]:
+    if not secret:
+        raise ValueError("Encryption secret must not be empty")
+    master = hashlib.sha256(secret.encode("utf-8")).digest()
+    enc_key = hmac.new(master, f"crapload.aead.enc:{salt}".encode(), hashlib.sha256).digest()
+    mac_key = hmac.new(master, f"crapload.aead.mac:{salt}".encode(), hashlib.sha256).digest()
+    return enc_key, mac_key
+
+
+def _ctr_keystream(enc_key: bytes, nonce: bytes, length: int) -> bytes:
+    blocks: list[bytes] = []
+    counter = 0
+    remaining = length
+    while remaining > 0:
+        block_input = nonce + counter.to_bytes(4, "big")
+        block = hmac.new(enc_key, block_input, hashlib.sha256).digest()
+        take = min(len(block), remaining)
+        blocks.append(block[:take])
+        remaining -= take
+        counter += 1
+    return b"".join(blocks)
+
+
+def _xor_bytes(data: bytes, keystream: bytes) -> bytes:
+    return bytes(a ^ b for a, b in zip(data, keystream, strict=True))
+
+
+def encrypt_value(plaintext: str, secret: str, *, salt: str = "field") -> str:
+    """Encrypt ``plaintext`` with pure-stdlib Encrypt-then-MAC (HMAC-SHA256)."""
+    if not isinstance(plaintext, str):
+        raise TypeError("plaintext must be a str")
+    enc_key, mac_key = _derive_aead_keys(secret, salt)
+    nonce = secrets.token_bytes(16)
+    pt_bytes = plaintext.encode("utf-8")
+    ct_bytes = _xor_bytes(pt_bytes, _ctr_keystream(enc_key, nonce, len(pt_bytes)))
+    mac_input = b"enc$v1|" + salt.encode("utf-8") + b"|" + nonce + ct_bytes
+    tag = hmac.new(mac_key, mac_input, hashlib.sha256).digest()
+    return f"enc$v1${_b64url_encode(nonce)}${_b64url_encode(ct_bytes)}${_b64url_encode(tag)}"
+
+
+def decrypt_value(
+    token: str,
+    secret: str,
+    *,
+    salt: str = "field",
+    fallback_secrets: Sequence[str] = (),
+) -> str:
+    """Verify and decrypt an ``enc$v1$...`` token created by ``encrypt_value``."""
+    if not isinstance(token, str):
+        raise SignatureError("Encrypted value must be a string")
+    parts = token.split("$")
+    if len(parts) != 5 or parts[0] != "enc" or parts[1] != "v1":
+        raise SignatureError("Malformed encrypted token")
+    try:
+        nonce = _b64url_decode(parts[2])
+        ct_bytes = _b64url_decode(parts[3])
+        provided_tag = _b64url_decode(parts[4])
+    except (ValueError, binascii.Error) as exc:
+        raise SignatureError("Malformed base64 in encrypted token") from exc
+    if len(nonce) != 16 or len(provided_tag) != 32:
+        raise SignatureError("Invalid nonce or MAC tag length")
+
+    candidates = [secret, *[s for s in fallback_secrets if s and s != secret]]
+    mac_input = b"enc$v1|" + salt.encode("utf-8") + b"|" + nonce + ct_bytes
+    for candidate in candidates:
+        if not candidate:
+            continue
+        enc_key, mac_key = _derive_aead_keys(candidate, salt)
+        expected_tag = hmac.new(mac_key, mac_input, hashlib.sha256).digest()
+        if hmac.compare_digest(provided_tag, expected_tag):
+            pt_bytes = _xor_bytes(ct_bytes, _ctr_keystream(enc_key, nonce, len(ct_bytes)))
+            try:
+                return pt_bytes.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                raise SignatureError("Decrypted payload is not valid UTF-8") from exc
+
+    raise SignatureError("Invalid authentication tag or encryption key")

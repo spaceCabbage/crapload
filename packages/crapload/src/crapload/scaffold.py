@@ -79,7 +79,7 @@ def _write_file(path: Path, content: str, *, executable: bool = False) -> None:
         path.chmod(0o755)
 
 
-DEFAULT_GITHUB_REPO = "https://github.com/benploni/crapload.git"
+DEFAULT_GITHUB_REPO = "https://github.com/spaceCabbage/crapload.git"
 
 
 def scaffold_project(
@@ -106,6 +106,9 @@ def scaffold_project(
     root.mkdir(parents=True, exist_ok=True)
 
     secret_key = secrets.token_urlsafe(48)
+    agent_token = secrets.token_urlsafe(32)
+    reg_password = secrets.token_urlsafe(24)
+    field_enc_key = secrets.token_urlsafe(32)
 
     env_example = f"""PROJECT_NAME={cleaned}
 ENVIRONMENT=development
@@ -113,11 +116,13 @@ DEBUG=true
 DOMAIN=localhost
 SECRET_KEY=replace-with-32-plus-char-random-secret
 
-# Network & Port Overrides (default private loopback; use BIND_IP=<tailscale-ip> for Tailnet)
+# Network & Port Overrides (default private loopback; 'make up ts' serves over Tailscale)
 BIND_IP=127.0.0.1
-SERVER_HOST=127.0.0.1
+CADDY_HTTP_BIND=127.0.0.1
+CADDY_HTTPS_BIND=127.0.0.1
+SERVER_HOST=0.0.0.0
 SERVER_PORT=8000
-CLIENT_HOST=127.0.0.1
+CLIENT_HOST=0.0.0.0
 CLIENT_PORT=5173
 SSR_PORT=4173
 POSTGRES_HOST=127.0.0.1
@@ -131,6 +136,20 @@ REDIS_PORT=6379
 REDIS_HOST_PORT=6379
 CADDY_HTTP_PORT=80
 CADDY_HTTPS_PORT=443
+CADDY_TS_PORT=8080
+TS_HTTPS_PORT=443
+TS_SERVE_HOST=
+LAN_HOST=
+TUNNEL_HOST=
+
+# Feature Toggles & Gemini AI Service Layer (opt out of multi-tenancy with false)
+MULTI_TENANCY_ENABLED=true
+AUTH_ALLOW_REGISTRATION=true
+AUTH_ALLOW_PASSWORD_RESET=true
+AI_PROVIDER=gemini
+AI_MODEL=
+GEMINI_API_KEY=
+FIELD_ENCRYPTION_KEY=
 
 # Single-Node -> Multi-Node Swarm Scale-Out
 DEPLOY_TARGET=swarm
@@ -148,13 +167,14 @@ SWARM_AGENT_URL=http://swarm-agent:9099
 SWARM_AGENT_TOKEN=
 """
 
-    agent_token = secrets.token_urlsafe(32)
-    env_local = env_example.replace(
-        "SECRET_KEY=replace-with-32-plus-char-random-secret",
-        f"SECRET_KEY={secret_key}",
-    ).replace(
-        "SWARM_AGENT_TOKEN=",
-        f"SWARM_AGENT_TOKEN={agent_token}",
+    env_local = (
+        env_example.replace(
+            "SECRET_KEY=replace-with-32-plus-char-random-secret",
+            f"SECRET_KEY={secret_key}",
+        )
+        .replace("SWARM_AGENT_TOKEN=", f"SWARM_AGENT_TOKEN={agent_token}")
+        .replace("REGISTRY_PASSWORD=", f"REGISTRY_PASSWORD={reg_password}")
+        .replace("FIELD_ENCRYPTION_KEY=", f"FIELD_ENCRYPTION_KEY={field_enc_key}")
     )
 
     resolved_repo = (repo_url or os.environ.get("CRAPLOAD_REPO") or DEFAULT_GITHUB_REPO).strip()
@@ -193,18 +213,16 @@ ignore = ["E501"]
 
     compose_yml = f"""services:
   postgres:
-    image: postgres:17-alpine
+    image: pgvector/pgvector:pg17
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${{POSTGRES_DB:-{slug}}}
       POSTGRES_USER: ${{POSTGRES_USER:-{slug}}}
       POSTGRES_PASSWORD: ${{POSTGRES_PASSWORD:-{slug}}}
-    ports:
-      - "${{BIND_IP:-127.0.0.1}}:${{POSTGRES_HOST_PORT:-5432}}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${{POSTGRES_USER:-{slug}}}"]
+      test: ["CMD-SHELL", "pg_isready -U $${{POSTGRES_USER:-{slug}}}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -212,8 +230,6 @@ ignore = ["E501"]
   valkey:
     image: valkey/valkey:8-alpine
     restart: unless-stopped
-    ports:
-      - "${{BIND_IP:-127.0.0.1}}:${{REDIS_HOST_PORT:-6379}}:6379"
     volumes:
       - valkey_data:/data
     healthcheck:
@@ -233,8 +249,9 @@ ignore = ["E501"]
     environment:
       POSTGRES_HOST: postgres
       REDIS_HOST: valkey
-    ports:
-      - "${{BIND_IP:-127.0.0.1}}:${{SERVER_PORT:-8000}}:${{SERVER_PORT:-8000}}"
+      SERVER_HOST: 0.0.0.0
+      SERVER_PORT: ${{SERVER_PORT:-8000}}
+      CRAPLOAD_AUTO_CONNECT: "1"
     depends_on:
       postgres:
         condition: service_healthy
@@ -256,10 +273,70 @@ ignore = ["E501"]
       context: .
       dockerfile: Dockerfile.caddy
     restart: unless-stopped
+    environment:
+      DOMAIN: ${{DOMAIN:-localhost}}
+      ENVIRONMENT: ${{ENVIRONMENT:-production}}
+      SERVER_PORT: ${{SERVER_PORT:-8000}}
+      CLIENT_PORT: ${{CLIENT_PORT:-5173}}
+      CADDY_TS_PORT: ${{CADDY_TS_PORT:-8080}}
+    ports:
+      - "${{CADDY_HTTP_BIND:-127.0.0.1}}:${{CADDY_HTTP_PORT:-80}}:80"
+      - "${{CADDY_HTTPS_BIND:-127.0.0.1}}:${{CADDY_HTTPS_PORT:-443}}:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./data/logs:/data/logs
 
 volumes:
   postgres_data:
   valkey_data:
+"""
+
+    compose_dev_yml = """services:
+  postgres:
+    ports:
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5432}:5432"
+
+  valkey:
+    ports:
+      - "127.0.0.1:${REDIS_HOST_PORT:-6379}:6379"
+
+  server:
+    environment:
+      DEBUG: "true"
+      ENVIRONMENT: development
+    command: >
+      uv run uvicorn server.app:app --host 0.0.0.0 --port ${SERVER_PORT:-8000} --reload
+    ports:
+      - "127.0.0.1:${SERVER_PORT:-8000}:${SERVER_PORT:-8000}"
+    volumes:
+      - ./server:/app/server
+      - ./VERSION:/app/VERSION:ro
+      - ./data:/app/data
+
+  ssr:
+    ports:
+      - "127.0.0.1:${CLIENT_PORT:-5173}:${CLIENT_PORT:-5173}"
+    environment:
+      CLIENT_HOST: 0.0.0.0
+      CLIENT_PORT: ${CLIENT_PORT:-5173}
+      SERVER_HOST: server
+      SERVER_PORT: ${SERVER_PORT:-8000}
+      CHOKIDAR_USEPOLLING: "true"
+    command: ["bun", "run", "dev", "--host", "0.0.0.0", "--port", "${CLIENT_PORT:-5173}"]
+    volumes:
+      - ./client/src:/app/client/src:ro
+      - ./VERSION:/app/VERSION:ro
+
+  caddy:
+    environment:
+      ENVIRONMENT: development
+      CLIENT_PORT: ${CLIENT_PORT:-5173}
+      LAN_HOST: ${LAN_HOST:-lan.invalid}
+      TS_SERVE_HOST: ${TS_SERVE_HOST:-ts.invalid}
+      TUNNEL_HOST: ${TUNNEL_HOST:-tunnel.invalid}
+      CADDY_TS_PORT: ${CADDY_TS_PORT:-8080}
+    ports:
+      - "127.0.0.1:${CADDY_TS_PORT:-8080}:${CADDY_TS_PORT:-8080}"
 """
 
     stack_yml = f"""services:
@@ -316,6 +393,7 @@ volumes:
 
   swarm-agent:
     image: ${{REGISTRY_HOST:-127.0.0.1}}:${{REGISTRY_PORT:-5000}}/{cleaned}-server:${{IMAGE_TAG:-latest}}
+    user: "0:0"
     command: ["uv", "run", "crapload", "swarm-agent", "--host", "0.0.0.0", "--port", "9099"]
     environment:
       SWARM_AGENT_TOKEN: ${{SWARM_AGENT_TOKEN:-}}
@@ -346,7 +424,7 @@ volumes:
     command: >
       sh -c 'exec uv run uvicorn server.app:app --host 0.0.0.0 --port ${{SERVER_PORT:-8000}} --workers ${{UVICORN_WORKERS:-1}} --proxy-headers'
     volumes:
-      - ./data:/app/data
+      - app_data:/app/data
     networks:
       - internal
     deploy:
@@ -369,7 +447,7 @@ volumes:
       REDIS_HOST: valkey
     command: ["uv", "run", "crapload", "worker"]
     volumes:
-      - ./data:/app/data
+      - app_data:/app/data
     networks:
       - internal
     deploy:
@@ -387,7 +465,7 @@ volumes:
       REDIS_HOST: valkey
     command: ["uv", "run", "crapload", "worker", "--cron"]
     volumes:
-      - ./data:/app/data
+      - app_data:/app/data
     networks:
       - internal
     deploy:
@@ -439,6 +517,7 @@ volumes:
   registry_data:
   postgres_data:
   valkey_data:
+  app_data:
   caddy_data:
   caddy_config:
 
@@ -451,19 +530,14 @@ networks:
 """
 
     stack_dev_yml = """services:
-  postgres:
-    ports:
-      - "${BIND_IP:-127.0.0.1}:${POSTGRES_HOST_PORT:-5432}:5432"
-
-  valkey:
-    ports:
-      - "${BIND_IP:-127.0.0.1}:${REDIS_HOST_PORT:-6379}:6379"
-
   server:
     command: >
       uv run uvicorn server.app:app --host 0.0.0.0 --port ${SERVER_PORT:-8000} --reload
     ports:
-      - "${BIND_IP:-127.0.0.1}:${SERVER_PORT:-8000}:${SERVER_PORT:-8000}"
+      - target: ${SERVER_PORT:-8000}
+        published: ${SERVER_PORT:-8000}
+        protocol: tcp
+        mode: host
     volumes:
       - ./server:/app/server
       - ./data:/app/data
@@ -489,7 +563,7 @@ networks:
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 RUN groupadd --gid 10001 app && useradd --uid 10001 --gid app --create-home app && pip install --no-cache-dir uv==0.6.14
 WORKDIR /app
-COPY pyproject.toml uv.lock* ./
+COPY pyproject.toml uv.lock* VERSION ./
 RUN uv sync --no-dev
 COPY server ./server
 RUN mkdir -p /app/data/logs /app/data/mediafiles /app/data/staticfiles && chown -R app:app /app
@@ -522,41 +596,200 @@ CMD ["bun", "run", "dev"]
 
     caddyfile = """{
 \tauto_https disable_redirects
+\tdefault_sni {$LAN_HOST:localhost}
 }
 
-{$DOMAIN:localhost} {
+(security_headers) {
+\theader {
+\t\tX-Content-Type-Options "nosniff"
+\t\tX-Frame-Options "DENY"
+\t\tReferrer-Policy "strict-origin-when-cross-origin"
+\t\t-Server
+\t}
+}
+
+(caddy_access_log) {
+\tlog {
+\t\toutput file /data/logs/caddy.log {
+\t\t\tmode 0644
+\t\t\troll_size 25mb
+\t\t\troll_keep 5
+\t\t}
+\t\tformat filter {
+\t\t\trequest>headers>Authorization delete
+\t\t\trequest>headers>Cookie delete
+\t\t\tresp_headers>Set-Cookie delete
+\t\t}
+\t}
+}
+
+(site_routes) {
 \tencode zstd gzip
+\thandle /caddy-health {
+\t\trespond "OK" 200
+\t}
+\t@vite_dev {
+\t\texpression {env.ENVIRONMENT} == "development"
+\t\tpath /@vite/* /@fs/* /@id/* /src/* /node_modules/* /*.hot-update.*
+\t}
+\thandle @vite_dev {
+\t\treverse_proxy ssr:{$CLIENT_PORT:5173} {
+\t\t\theader_up Host {host}
+\t\t\theader_up X-Real-IP {remote_host}
+\t\t}
+\t}
+\t@vite_hmr {
+\t\texpression {env.ENVIRONMENT} == "development"
+\t\theader Connection *Upgrade*
+\t\theader Upgrade websocket
+\t\tnot path /ws /ws/*
+\t}
+\thandle @vite_hmr {
+\t\treverse_proxy ssr:{$CLIENT_PORT:5173} {
+\t\t\theader_up Host {host}
+\t\t\theader_up X-Real-IP {remote_host}
+\t\t}
+\t}
 \thandle /assets/* {
-\t\troot * /srv/static
-\t\tfile_server
+\t\t@dev_assets expression {env.ENVIRONMENT} == "development"
+\t\treverse_proxy @dev_assets ssr:{$CLIENT_PORT:5173}
+\t\t@prod_assets expression {env.ENVIRONMENT} != "development"
+\t\thandle @prod_assets {
+\t\t\troot * /srv/static
+\t\t\tfile_server
+\t\t}
 \t}
 \thandle {
-\t\treverse_proxy server:{$SERVER_PORT:8000}
+\t\treverse_proxy server:{$SERVER_PORT:8000} {
+\t\t\tflush_interval -1
+\t\t\theader_up X-Real-IP {remote_host}
+\t\t}
+\t}
+}
+
+{$DOMAIN:localhost}, http://127.0.0.1 {
+\timport caddy_access_log
+\timport security_headers
+\timport site_routes
+}
+
+{$LAN_HOST:lan.invalid} {
+\ttls internal
+\timport caddy_access_log
+\timport security_headers
+\timport site_routes
+}
+
+http://:{$CADDY_TS_PORT:8080} {
+\timport caddy_access_log
+\timport security_headers
+\t@edge host {$TS_SERVE_HOST:ts.invalid} {$TUNNEL_HOST:tunnel.invalid} {$DOMAIN:localhost} 127.0.0.1
+\thandle @edge {
+\t\timport site_routes
+\t}
+\thandle {
+\t\trespond "Not found" 404
 \t}
 }
 """
 
-    makefile = f""".PHONY: setup up up-ts dev down swarm-init swarm-join-cmd swarm-status scale sync-secrets logs migrations migrate rollback superuser seed generate test lint format check
+    makefile = """ifneq (,$(wildcard .env))
+  include .env
+  export
+endif
 
-setup:
+PROJECT_NAME ?= __CLEANED__
+ENVIRONMENT ?= development
+DOMAIN ?= localhost
+SERVER_PORT ?= 8000
+CLIENT_PORT ?= 5173
+CADDY_HTTPS_PORT ?= 443
+CADDY_TS_PORT ?= 8080
+TS_HTTPS_PORT ?= 443
+STACK_NAME ?= __CLEANED__
+REPLICAS ?= server=2
+APP_VERSION := $(shell tr -d '\\n\\r ' < VERSION 2>/dev/null || echo 0.1.0)
+
+ifeq ($(ENVIRONMENT),production)
+  COMPOSE_FILES := -f docker-compose.yml
+else
+  COMPOSE_FILES := -f docker-compose.yml -f docker-compose.dev.yml
+endif
+
+COMPOSE := docker compose $(COMPOSE_FILES)
+
+.PHONY: help setup setup-prod up down restart build logs status urls swarm-up swarm-up-ts swarm-dev swarm-down swarm-init swarm-join-cmd swarm-status scale sync-secrets pull-bugs backup verify-backup restore purge migrations migrate rollback superuser seed generate test lint format check
+
+.DEFAULT_GOAL := help
+
+GOALS := $(filter-out help setup setup-prod up down restart build logs status urls swarm-up swarm-up-ts swarm-dev swarm-down swarm-init swarm-join-cmd swarm-status scale sync-secrets pull-bugs backup verify-backup restore purge migrations migrate rollback superuser seed generate test lint format check,$(MAKECMDGOALS))
+ifneq ($(GOALS),)
+$(eval $(GOALS):;@:)
+endif
+
+_init_data_dirs:
+\t@mkdir -p data/logs data/mediafiles data/staticfiles data/caddy_data data/caddy_config data/backups data/bugs
+\t@chmod 777 data/logs data/mediafiles data/staticfiles data/caddy_data data/caddy_config data/backups data/bugs 2>/dev/null || true
+
+setup: _init_data_dirs
 \t@test -f .env || cp .env.example .env
 \t@git config core.hooksPath .githooks || true
 \t@uv sync
 
-up:
-\t@uv run crapload swarm up --stack {cleaned}
+setup-prod: _init_data_dirs
+\t@test -f .env || cp .env.example .env
+\t@python3 -c 'import pathlib, re; p=pathlib.Path(".env"); t=p.read_text(); t=re.sub(r"^ENVIRONMENT=.*$$", "ENVIRONMENT=production", t, flags=re.M); t=re.sub(r"^DEBUG=.*$$", "DEBUG=false", t, flags=re.M); p.write_text(t)'
 
-up-ts:
-\t@uv run crapload swarm up --ts --stack {cleaned}
-
-dev:
-\t@uv run crapload swarm up --dev --stack {cleaned}
+up: _init_data_dirs
+\t@if echo " $(GOALS) " | grep -q " ts "; then \
+\t\tTS_HOST=$$(tailscale status --json 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); print((d.get("Self") or {}).get("DNSName","").rstrip("."))' 2>/dev/null || true); \
+\t\tif [ -z "$$TS_HOST" ]; then echo "ERROR: Tailscale MagicDNS host not found." >&2; exit 1; fi; \
+\t\tTS_SERVE_HOST="$$TS_HOST" $(COMPOSE) up -d --remove-orphans; \
+\t\ttailscale serve --https=$(TS_HTTPS_PORT) off >/dev/null 2>&1 || true; \
+\t\ttailscale serve --bg --https=$(TS_HTTPS_PORT) http://127.0.0.1:$(CADDY_TS_PORT); \
+\telif echo " $(GOALS) " | grep -q " lan "; then \
+\t\tCADDY_HTTP_BIND="$(LAN_HOST)" CADDY_HTTPS_BIND="$(LAN_HOST)" $(COMPOSE) up -d --remove-orphans; \
+\telse \
+\t\t$(COMPOSE) up -d --remove-orphans; \
+\tfi
+\t@$(MAKE) --no-print-directory urls
 
 down:
-\t@uv run crapload swarm down --stack {cleaned}
+\t@if command -v tailscale >/dev/null 2>&1 && tailscale serve status 2>/dev/null | grep -q "http://127.0.0.1:$(CADDY_TS_PORT)"; then \
+\t\ttailscale serve --https=$(TS_HTTPS_PORT) off >/dev/null 2>&1 || true; \
+\tfi
+\t@$(COMPOSE) down
+
+restart:
+\t@$(COMPOSE) restart
+
+build:
+\t@$(COMPOSE) build
+
+logs:
+\t@$(COMPOSE) logs -f --tail=150
+
+status:
+\t@$(COMPOSE) ps
+\t@$(MAKE) --no-print-directory urls
+
+urls:
+\t@echo "Crapload v$(APP_VERSION) — https://$(DOMAIN):$(CADDY_HTTPS_PORT)/ (features: /features, bugs: /bugs)"
+
+swarm-up:
+\t@uv run crapload swarm up --stack __CLEANED__
+
+swarm-up-ts:
+\t@uv run crapload swarm up --ts --stack __CLEANED__
+
+swarm-dev:
+\t@uv run crapload swarm up --dev --stack __CLEANED__
+
+swarm-down:
+\t@uv run crapload swarm down --stack __CLEANED__
 
 swarm-init:
-\t@uv run crapload swarm init --stack {cleaned}
+\t@uv run crapload swarm init --stack __CLEANED__
 
 swarm-join-cmd:
 \t@uv run crapload swarm join-command --role worker
@@ -565,16 +798,13 @@ swarm-status:
 \t@uv run crapload swarm status
 
 scale:
-\t@uv run crapload swarm scale server=2
+\t@uv run crapload swarm scale $(REPLICAS)
 
 sync-secrets:
 \t@uv run crapload swarm sync-secrets
 
-logs:
-\t@docker service logs -f --tail=100 {cleaned}_server
-
 migrations:
-\t@uv run crapload migrations
+\t@uv run crapload makemigrations
 
 migrate:
 \t@uv run crapload migrate
@@ -587,6 +817,21 @@ superuser:
 
 seed:
 \t@uv run crapload seed
+
+pull-bugs:
+\t@uv run crapload pull-bugs
+
+backup:
+\t@bash ops/backup.sh backup
+
+verify-backup:
+\t@bash ops/backup.sh verify $(F)
+
+restore:
+\t@bash ops/backup.sh restore $(F)
+
+purge:
+\t@$(COMPOSE) down -v --remove-orphans
 
 generate:
 \t@uv run crapload generate
@@ -604,7 +849,7 @@ check:
 \t@uv run crapload format --check
 \t@uv run crapload doctor --json >/dev/null
 \t@uv run pytest -v
-"""
+""".replace("__CLEANED__", cleaned)
 
     gitignore = """.env
 .env.*
@@ -666,18 +911,169 @@ def get_settings() -> Settings:
 
 from __future__ import annotations
 
+import crapload.bugs.models  # noqa: F401
 # Import app models here so migrations and schema introspection discover them.
 """
 
-    server_views = f"""\"\"\"Core project views.\"\"\"
+    server_services = f"""\"\"\"Domain & AI service layer keeping all HTTP views skinny and testable.\"\"\"
 
 from __future__ import annotations
 
 from typing import Any
 
-from crapload.cbv import AllowAny, APIView
-from crapload.http import JSONResponse, Request
+from crapload.ai import AIService
+from crapload.analytics import summarize_analytics
+from crapload.billing import Plan, Subscription
+from crapload.bugs import list_bug_reports, serialize_bug_report
+from crapload.config import Settings
+from crapload.rbac import User
+
+
+def get_showcase_data(settings: Settings | None) -> dict[str, Any]:
+    \"\"\"Return metadata and feature flags for public showcase and settings pages.\"\"\"
+    return {{
+        "appName": settings.project_name if settings else "{cleaned}",
+        "version": settings.app_version if settings else "0.1.0",
+        "environment": settings.environment if settings else "development",
+        "aiProvider": settings.ai_provider if settings else "gemini",
+        "multiTenancyEnabled": bool(settings.multi_tenancy_enabled) if settings else True,
+        "modules": list(settings.enabled_modules) if settings else [],
+    }}
+
+
+async def generate_ai_assist(
+    *,
+    prompt: str,
+    context: str = "",
+    settings: Settings,
+    provider: str | None = None,
+    model: str | None = None,
+    user_id: str | None = None,
+    db: Any = None,
+    service: AIService | None = None,
+) -> dict[str, Any]:
+    \"\"\"Run Gemini-default AI completion with automatic demo fallback when API key is unset.\"\"\"
+    active_provider = (provider or settings.ai_provider or "gemini").strip().lower()
+    active_model = (model or settings.ai_model or "gemini-2.5-flash").strip()
+    key_map = {{
+        "gemini": settings.gemini_api_key.strip(),
+        "openai": settings.openai_api_key.strip(),
+        "anthropic": settings.anthropic_api_key.strip(),
+        "ollama": settings.ollama_base_url.strip(),
+    }}
+    if (
+        service is None
+        and settings.environment == "development"
+        and active_provider != "ollama"
+        and not key_map.get(active_provider, "")
+    ):
+        return {{
+            "content": (
+                f"[{{active_provider}} demo mode — set GEMINI_API_KEY in .env for live LLM calls]\\n"
+                f"Prompt received ({{len(prompt.strip())}} chars): {{prompt.strip()[:160]}}"
+            ),
+            "provider": f"{{active_provider}} (demo)",
+            "model": active_model,
+            "total_tokens": 0,
+            "demo_mode": True,
+        }}
+    ai = service or AIService.from_settings(settings, provider=provider, model=model, db=db)
+    messages: list[dict[str, str]] = []
+    if context.strip():
+        messages.append({{"role": "system", "content": context.strip()}})
+    messages.append({{"role": "user", "content": prompt.strip()}})
+    resp = await ai.complete(messages, feature="{slug}.assist", user_id=user_id, db=db)
+    return {{
+        "content": resp.content,
+        "provider": resp.provider or getattr(ai.client, "provider", settings.ai_provider),
+        "model": resp.model or getattr(ai.client, "model", ""),
+        "total_tokens": resp.total_tokens,
+        "demo_mode": False,
+    }}
+
+
+async def get_dashboard_overview(*, user_id: str | None, db: Any = None) -> dict[str, Any]:
+    \"\"\"Assemble dashboard metrics without querying ORM directly inside views.\"\"\"
+    analytics = (
+        await summarize_analytics(db=db, days=7)
+        if db is not None
+        else {{"total_events": 0, "unique_visitors": 0}}
+    )
+    return {{"projects": [], "notes": [], "analytics": analytics}}
+
+
+async def summarize_billing_overview(*, user_id: str | None, db: Any = None) -> dict[str, Any]:
+    \"\"\"Return active billing plans and subscription state.\"\"\"
+    if db is None:
+        return {{"plans": [], "subscription": None}}
+    plans = await Plan.objects.limit(20).all(db=db)
+    sub = await Subscription.objects.filter(user_id=user_id).first(db=db) if user_id else None
+    return {{
+        "plans": [
+            {{"id": p.pk, "name": getattr(p, "name", ""), "price_cents": getattr(p, "unit_amount_cents", getattr(p, "price_cents", 0))}}
+            for p in plans
+        ],
+        "subscription": (
+            {{"id": sub.pk, "status": getattr(sub, "status", "inactive")}}
+            if sub is not None
+            else None
+        ),
+    }}
+
+
+async def list_team_members(*, db: Any = None) -> list[dict[str, Any]]:
+    \"\"\"Return team member summaries for authenticated UsersPage.\"\"\"
+    if db is None:
+        return []
+    users = await User.objects.order_by("-created_at").limit(50).all(db=db)
+    return [
+        {{
+            "id": str(u.pk),
+            "email": u.email,
+            "is_staff": bool(u.is_staff),
+            "is_active": bool(u.is_active),
+        }}
+        for u in users
+    ]
+
+
+async def get_bugs_overview(*, db: Any = None) -> list[dict[str, Any]]:
+    \"\"\"Return serialized bug reports for BugsPage.\"\"\"
+    if db is None:
+        return []
+    bugs = await list_bug_reports(limit=50, db=db)
+    return [serialize_bug_report(b) for b in bugs]
+"""
+
+    server_views = f"""\"\"\"Skinny class-based views and SSR PageViews delegating to server/services.py.\"\"\"
+
+from __future__ import annotations
+
+from typing import Any
+
+from crapload.cbv import AllowAny, APIView, Schema
+from crapload.http import JSONResponse, Request, Response
+from crapload.http.exceptions import BadRequestError
 from crapload.inertia import HeadMeta, PageView
+from crapload.seo import SitemapEntry, SitemapView
+
+from server.services import (
+    generate_ai_assist,
+    get_bugs_overview,
+    get_dashboard_overview,
+    get_showcase_data,
+    list_team_members,
+    summarize_billing_overview,
+)
+
+
+class AIAssistIn(Schema):
+    \"\"\"Input schema for POST /api/ai/assist.\"\"\"
+
+    prompt: str
+    context: str = ""
+    provider: str = ""
+    model: str = ""
 
 
 class HomePageView(PageView):
@@ -687,10 +1083,165 @@ class HomePageView(PageView):
     component = "HomePage"
 
     async def get_props(self, request: Request, **kwargs: Any) -> dict[str, Any]:
-        return {{"appName": "{cleaned}", "status": "ready"}}
+        settings = request.app.settings if request.app is not None else None
+        data = get_showcase_data(settings)
+        data["features"] = [
+            "Opt-Out Fail-Closed Multi-Tenancy + EncryptedField + SQL Profiler",
+            "ResourceView + @backend RPC + WebSockets + Valkey Cache",
+            "Gemini AI Service Layer (Drop-In Providers + Dev Demo Fallback)",
+            "In-App Bug Reporter + Tailscale Dev DX + Single-Node Swarm",
+        ]
+        return data
 
     async def get_head(self, request: Request, props: dict[str, Any]) -> HeadMeta:
         return HeadMeta(title="{cleaned} — Crapload", description="Built with Crapload")
+
+
+class FeaturesPageView(PageView):
+    \"\"\"Interactive UI kit, Gemini AI, security, and ops showcase page.\"\"\"
+
+    permission_classes = (AllowAny,)
+    component = "FeaturesPage"
+
+    async def get_props(self, request: Request, **kwargs: Any) -> dict[str, Any]:
+        settings = request.app.settings if request.app is not None else None
+        return get_showcase_data(settings)
+
+
+class LoginPageView(PageView):
+    permission_classes = (AllowAny,)
+    component = "LoginPage"
+
+    async def get_props(self, request: Request, **kwargs: Any) -> dict[str, Any]:
+        settings = request.app.settings if request.app is not None else None
+        return {{
+            "appName": settings.project_name if settings else "{cleaned}",
+            "allowRegistration": bool(settings.auth_allow_registration) if settings else True,
+        }}
+
+
+class RegisterPageView(PageView):
+    permission_classes = (AllowAny,)
+    component = "RegisterPage"
+
+    async def get_props(self, request: Request, **kwargs: Any) -> dict[str, Any]:
+        settings = request.app.settings if request.app is not None else None
+        return {{
+            "appName": settings.project_name if settings else "{cleaned}",
+            "allowRegistration": bool(settings.auth_allow_registration) if settings else True,
+        }}
+
+
+class ResetPasswordPageView(PageView):
+    permission_classes = (AllowAny,)
+    component = "ResetPasswordPage"
+
+    async def get_props(self, request: Request, **kwargs: Any) -> dict[str, Any]:
+        settings = request.app.settings if request.app is not None else None
+        return {{"appName": settings.project_name if settings else "{cleaned}"}}
+
+
+class InvitePageView(PageView):
+    permission_classes = (AllowAny,)
+    component = "InvitePage"
+
+    async def get_props(self, request: Request, **kwargs: Any) -> dict[str, Any]:
+        settings = request.app.settings if request.app is not None else None
+        return {{
+            "appName": settings.project_name if settings else "{cleaned}",
+            "multiTenancyEnabled": bool(settings.multi_tenancy_enabled) if settings else True,
+            "token": request.query_params.get("token", ""),
+        }}
+
+
+class AccountPageView(PageView):
+    permission_classes = (AllowAny,)
+    component = "AccountPage"
+
+    async def get_props(self, request: Request, **kwargs: Any) -> dict[str, Any]:
+        user = getattr(request, "user", None)
+        return {{
+            "user": {{
+                "id": getattr(user, "pk", None),
+                "email": getattr(user, "email", None),
+                "is_staff": bool(getattr(user, "is_staff", False)),
+            }}
+            if user
+            else None
+        }}
+
+
+class DashboardPageView(PageView):
+    permission_classes = (AllowAny,)
+    component = "DashboardPage"
+
+    async def get_props(self, request: Request, **kwargs: Any) -> dict[str, Any]:
+        app = getattr(request, "app", None)
+        user_id = getattr(getattr(request, "user", None), "pk", None)
+        overview = await get_dashboard_overview(user_id=user_id, db=getattr(app, "db", None))
+        return {{
+            "appName": app.settings.project_name if app else "{cleaned}",
+            "aiProvider": app.settings.ai_provider if app else "gemini",
+            **overview,
+        }}
+
+
+class BillingPageView(PageView):
+    permission_classes = (AllowAny,)
+    component = "BillingPage"
+
+    async def get_props(self, request: Request, **kwargs: Any) -> dict[str, Any]:
+        app = getattr(request, "app", None)
+        user_id = getattr(getattr(request, "user", None), "pk", None)
+        return await summarize_billing_overview(user_id=user_id, db=getattr(app, "db", None))
+
+
+class SettingsPageView(PageView):
+    permission_classes = (AllowAny,)
+    component = "SettingsPage"
+
+    async def get_props(self, request: Request, **kwargs: Any) -> dict[str, Any]:
+        settings = request.app.settings if request.app is not None else None
+        return get_showcase_data(settings)
+
+
+class UsersPageView(PageView):
+    permission_classes = (AllowAny,)
+    component = "UsersPage"
+
+    async def get_props(self, request: Request, **kwargs: Any) -> dict[str, Any]:
+        app = getattr(request, "app", None)
+        settings = app.settings if app is not None else None
+        user = getattr(request, "user", None)
+        is_auth = bool(user is not None and getattr(user, "pk", None))
+        users = await list_team_members(db=getattr(app, "db", None)) if is_auth else []
+        return {{
+            "appName": settings.project_name if settings else "{cleaned}",
+            "multiTenancyEnabled": bool(settings.multi_tenancy_enabled) if settings else True,
+            "isAuthenticated": is_auth,
+            "users": users,
+        }}
+
+
+class BugsPageView(PageView):
+    permission_classes = (AllowAny,)
+    component = "BugsPage"
+
+    async def get_props(self, request: Request, **kwargs: Any) -> dict[str, Any]:
+        app = getattr(request, "app", None)
+        return {{"bugs": await get_bugs_overview(db=getattr(app, "db", None))}}
+
+
+class PrivacyPageView(PageView):
+    permission_classes = (AllowAny,)
+    component = "PrivacyPage"
+
+    async def get_props(self, request: Request, **kwargs: Any) -> dict[str, Any]:
+        settings = request.app.settings if request.app is not None else None
+        return {{
+            "appName": settings.project_name if settings else "{cleaned}",
+            "version": settings.app_version if settings else "0.1.0",
+        }}
 
 
 class StatusAPIView(APIView):
@@ -699,20 +1250,107 @@ class StatusAPIView(APIView):
     permission_classes = (AllowAny,)
 
     async def get(self, request: Request, **kwargs: Any) -> JSONResponse:
-        return JSONResponse({{"app": "{cleaned}", "ok": True}})
+        settings = request.app.settings if request.app is not None else None
+        return JSONResponse(
+            {{
+                "app": "{cleaned}",
+                "version": settings.app_version if settings else "0.1.0",
+                "ok": True,
+            }}
+        )
+
+
+class AIAssistView(APIView):
+    \"\"\"Skinny AI assist endpoint delegating strictly to server.services.generate_ai_assist.\"\"\"
+
+    permission_classes = (AllowAny,)
+    input_schema = AIAssistIn
+
+    async def post(self, request: Request, **kwargs: Any) -> Response:
+        payload = AIAssistIn.validate(await request.json())
+        if not payload.prompt.strip():
+            raise BadRequestError("prompt cannot be empty", code="invalid_prompt")
+        app = request.app
+        result = await generate_ai_assist(
+            prompt=payload.prompt,
+            context=payload.context,
+            settings=app.settings,
+            provider=payload.provider or None,
+            model=payload.model or None,
+            user_id=getattr(request.user, "pk", None),
+            db=getattr(app, "db", None),
+        )
+        return JSONResponse(result)
+
+
+class ProjectSitemapView(SitemapView):
+    \"\"\"XML sitemap covering built-in showcase and auth pages.\"\"\"
+
+    entries = (
+        SitemapEntry(loc="/", changefreq="daily", priority=1.0),
+        SitemapEntry(loc="/features", changefreq="weekly", priority=0.9),
+        SitemapEntry(loc="/login", changefreq="monthly", priority=0.5),
+        SitemapEntry(loc="/register", changefreq="monthly", priority=0.5),
+        SitemapEntry(loc="/privacy", changefreq="yearly", priority=0.3),
+    )
 """
 
     server_routes = """\"\"\"Explicit project URL routing.\"\"\"
 
 from __future__ import annotations
 
+from crapload.admin import admin_router, admin_site
+from crapload.auth import LoginView, LogoutView, ProfileView, RegisterView, SessionsView
+from crapload.bugs import bugs_router
 from crapload.http import Router
+from crapload.seo import RobotsView
 
-from server.views import HomePageView, StatusAPIView
+from server.views import (
+    AccountPageView,
+    AIAssistView,
+    BillingPageView,
+    BugsPageView,
+    DashboardPageView,
+    FeaturesPageView,
+    HomePageView,
+    InvitePageView,
+    LoginPageView,
+    PrivacyPageView,
+    ProjectSitemapView,
+    RegisterPageView,
+    ResetPasswordPageView,
+    SettingsPageView,
+    StatusAPIView,
+    UsersPageView,
+)
+
+# CRAPLOAD_SCAFFOLD_IMPORTS
 
 router = Router()
 router.path("/", HomePageView.as_view(), name="home", methods=["GET"])
+router.path("/features", FeaturesPageView.as_view(), name="page:features", methods=["GET"])
+router.path("/login", LoginPageView.as_view(), name="page:login", methods=["GET"])
+router.path("/register", RegisterPageView.as_view(), name="page:register", methods=["GET"])
+router.path("/reset-password", ResetPasswordPageView.as_view(), name="page:reset_password", methods=["GET"])
+router.path("/invite", InvitePageView.as_view(), name="page:invite", methods=["GET"])
+router.path("/account", AccountPageView.as_view(), name="page:account", methods=["GET"])
+router.path("/dashboard", DashboardPageView.as_view(), name="page:dashboard", methods=["GET"])
+router.path("/billing", BillingPageView.as_view(), name="page:billing", methods=["GET"])
+router.path("/settings", SettingsPageView.as_view(), name="page:settings", methods=["GET"])
+router.path("/users", UsersPageView.as_view(), name="page:users", methods=["GET"])
+router.path("/bugs", BugsPageView.as_view(), name="page:bugs", methods=["GET"])
+router.path("/privacy", PrivacyPageView.as_view(), name="page:privacy", methods=["GET"])
+router.path("/sitemap.xml", ProjectSitemapView.as_view(), name="seo:sitemap", methods=["GET"])
+router.path("/robots.txt", RobotsView.as_view(), name="seo:robots", methods=["GET"])
 router.path("/api/status", StatusAPIView.as_view(), name="status", methods=["GET"])
+router.path("/api/ai/assist", AIAssistView.as_view(), name="ai:assist", methods=["POST"])
+router.path("/api/auth/login", LoginView.as_view(), name="auth:login")
+router.path("/api/auth/logout", LogoutView.as_view(), name="auth:logout")
+router.path("/api/auth/register", RegisterView.as_view(), name="auth:register")
+router.path("/api/auth/me", ProfileView.as_view(), name="auth:me")
+router.path("/api/auth/sessions", SessionsView.as_view(), name="auth:sessions")
+router.include("", bugs_router(prefix="/api/bugs"))
+router.include("", admin_router(site=admin_site, prefix="/admin"))
 
 # CRAPLOAD_SCAFFOLD_ROUTES
 """
@@ -721,6 +1359,8 @@ router.path("/api/status", StatusAPIView.as_view(), name="status", methods=["GET
 
 from __future__ import annotations
 
+import os
+
 from crapload.http import CraploadApp
 
 import server.models  # noqa: F401
@@ -728,13 +1368,13 @@ from server.routes import router
 from server.settings import get_settings
 
 
-def create_app() -> CraploadApp:
+def create_app(*, auto_connect: bool = False) -> CraploadApp:
     \"\"\"Construct the configured CraploadApp instance.\"\"\"
     settings = get_settings()
-    return CraploadApp(settings=settings, router=router)
+    return CraploadApp(settings=settings, router=router, auto_connect=auto_connect)
 
 
-app = create_app()
+app = create_app(auto_connect=os.environ.get("CRAPLOAD_AUTO_CONNECT", "0") == "1")
 """
 
     client_pkg = f"""{{
@@ -799,7 +1439,8 @@ app = create_app()
 }
 """
 
-    client_vite = """import { fileURLToPath, URL } from 'node:url'
+    client_vite = """import { existsSync, readFileSync } from 'node:fs'
+import { fileURLToPath, URL } from 'node:url'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import tailwindcss from '@tailwindcss/vite'
@@ -808,9 +1449,14 @@ const host = process.env.CLIENT_HOST || '127.0.0.1'
 const port = Number(process.env.CLIENT_PORT || 5173)
 const serverHost = process.env.SERVER_HOST || '127.0.0.1'
 const serverPort = Number(process.env.SERVER_PORT || 8000)
+const versionPath = fileURLToPath(new URL('../VERSION', import.meta.url))
+const appVersion = existsSync(versionPath) ? readFileSync(versionPath, 'utf-8').trim() || '0.1.0' : '0.1.0'
 
 export default defineConfig({
   plugins: [vue(), tailwindcss()],
+  define: {
+    __APP_VERSION__: JSON.stringify(appVersion),
+  },
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
@@ -820,12 +1466,28 @@ export default defineConfig({
   server: {
     host,
     port,
+    allowedHosts: true,
     proxy: {
       '/api': `http://${serverHost}:${serverPort}`,
       '/_crapload': `http://${serverHost}:${serverPort}`,
+      '/ws': {
+        target: `ws://${serverHost}:${serverPort}`,
+        ws: true,
+      },
+      '/admin': `http://${serverHost}:${serverPort}`,
     },
   },
+  build: {
+    manifest: true,
+    outDir: process.env.VITE_OUT_DIR || 'dist',
+    emptyOutDir: true,
+  },
 })
+"""
+
+    client_env_dts = """/// <reference types="vite/client" />
+
+declare const __APP_VERSION__: string
 """
 
     client_css = """@import "tailwindcss";
@@ -836,12 +1498,58 @@ import './style.css'
 import App from './App.vue'
 
 const pages = import.meta.glob('./pages/**/*.vue')
-createCraploadApp({ rootComponent: App, pages }).mount('#app')
+void createCraploadApp({ rootComponent: App, pages })
 """
 
-    client_app_vue = """<template>
-  <slot />
+    client_app_vue = """<script setup lang="ts">
+import { AppShell, BugReportWidget } from '@crapload/client'
+
+const appVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.1.0'
+</script>
+
+<template>
+  <AppShell>
+    <slot />
+    <BugReportWidget :app-version="appVersion" />
+  </AppShell>
 </template>
+"""
+
+    client_ssr = """import { startSSRServer } from '@crapload/client/ssr'
+import AccountPage from './pages/AccountPage.vue'
+import BillingPage from './pages/BillingPage.vue'
+import BugsPage from './pages/BugsPage.vue'
+import DashboardPage from './pages/DashboardPage.vue'
+import FeaturesPage from './pages/FeaturesPage.vue'
+import HomePage from './pages/HomePage.vue'
+import InvitePage from './pages/InvitePage.vue'
+import LoginPage from './pages/LoginPage.vue'
+import NotFoundPage from './pages/NotFoundPage.vue'
+import PrivacyPage from './pages/PrivacyPage.vue'
+import RegisterPage from './pages/RegisterPage.vue'
+import ResetPasswordPage from './pages/ResetPasswordPage.vue'
+import SettingsPage from './pages/SettingsPage.vue'
+import UsersPage from './pages/UsersPage.vue'
+
+startSSRServer({
+  pages: {
+    HomePage,
+    FeaturesPage,
+    LoginPage,
+    RegisterPage,
+    ResetPasswordPage,
+    InvitePage,
+    AccountPage,
+    DashboardPage,
+    BillingPage,
+    SettingsPage,
+    UsersPage,
+    BugsPage,
+    PrivacyPage,
+    NotFoundPage,
+  },
+  port: Number(process.env.SSR_PORT || 4173),
+})
 """
 
     client_home_vue = """<script setup lang="ts">
@@ -849,7 +1557,7 @@ import { Card } from '@crapload/client'
 
 defineProps<{
   appName: string
-  status: string
+  status?: string
 }>()
 </script>
 
@@ -857,7 +1565,7 @@ defineProps<{
   <main class="mx-auto max-w-3xl p-6">
     <Card>
       <h1 class="text-2xl font-bold">{{ appName }}</h1>
-      <p class="mt-2 text-sm opacity-80">Crapload app status: {{ status }}</p>
+      <p class="mt-2 text-sm opacity-80">Crapload app status: {{ status || 'ready' }}</p>
     </Card>
   </main>
 </template>
@@ -880,19 +1588,52 @@ from server.app import create_app
 
 
 @pytest.mark.asyncio
-async def test_status_endpoint() -> None:
+async def test_status_and_pages_endpoints() -> None:
     app = create_app()
     async with TestClient(app) as client:
         resp = await client.get("/api/status")
         assert resp.status_code == 200
         assert resp.json()["ok"] is True
+
+        features = await client.get("/features")
+        assert features.status_code == 200
 """
 
+    test_guardrails_py = """\"\"\"Architecture & security guardrail tests preventing regressions.\"\"\"
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from crapload.testing.architecture import check_app_slice_boundaries, check_skinny_views
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+
+def test_skinny_views_and_slice_boundaries() -> None:
+    assert check_skinny_views(PROJECT_ROOT / "server") == []
+    assert check_app_slice_boundaries(PROJECT_ROOT / "server" / "apps") == []
+
+
+def test_agents_md_size_and_compose_port_security() -> None:
+    agents = PROJECT_ROOT / "AGENTS.md"
+    if agents.is_file():
+        assert agents.stat().st_size < 24_000
+    for compose_name in ("docker-compose.yml", "docker-compose.dev.yml"):
+        compose_path = PROJECT_ROOT / compose_name
+        if compose_path.is_file():
+            content = compose_path.read_text(encoding="utf-8")
+            assert "0.0.0.0:5432" not in content
+            assert "0.0.0.0:6379" not in content
+"""
+
+    _write_file(root / "VERSION", "0.1.0\n")
     _write_file(root / ".env.example", env_example)
     _write_file(root / ".env", env_local)
     _write_file(root / ".gitignore", gitignore)
     _write_file(root / "pyproject.toml", pyproject)
     _write_file(root / "docker-compose.yml", compose_yml)
+    _write_file(root / "docker-compose.dev.yml", compose_dev_yml)
     _write_file(root / "docker-stack.yml", stack_yml)
     _write_file(root / "docker-stack.dev.yml", stack_dev_yml)
     _write_file(root / "Dockerfile", dockerfile)
@@ -924,18 +1665,154 @@ async def test_status_endpoint() -> None:
     "crapload": {
       "command": "uv",
       "args": ["run", "crapload", "mcp"]
+    },
+    "playwright": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@playwright/mcp@latest",
+        "--browser",
+        "chromium",
+        "--headless",
+        "--isolated",
+        "--ignore-https-errors",
+        "--viewport-size",
+        "1440x900"
+      ]
     }
+  }
+}
+"""
+    agent_permissions_example = """{
+  "permissions": {
+    "allow": [
+      "command(make check)",
+      "command(make test)",
+      "command(make format)",
+      "command(make typecheck)",
+      "command(make doctor)",
+      "command(make status)",
+      "command(make urls)",
+      "command(make logs)",
+      "command(make pull-bugs)",
+      "command(make verify-backup)",
+      "command(make swarm-status)",
+      "command(make help)",
+      "command(uv run pytest)",
+      "command(uv run ruff)",
+      "command(uv run crapload doctor)",
+      "command(uv run crapload manifest)",
+      "command(uv run crapload routes)",
+      "command(uv run crapload schema)",
+      "command(uv run crapload logs)",
+      "command(uv run crapload pull-bugs)",
+      "command(uv run crapload swarm status)",
+      "command(bun run --cwd client format)",
+      "command(bun run --cwd client format:check)",
+      "command(bun run --cwd client typecheck)",
+      "command(bun run --cwd client build)",
+      "command(git status)",
+      "command(git diff)",
+      "command(git log)",
+      "command(git branch)",
+      "command(git show)",
+      "command(docker ps)",
+      "command(docker compose ps)",
+      "command(docker compose logs)",
+      "command(docker service ls)",
+      "command(docker service logs)",
+      "command(tailscale status)",
+      "command(tailscale serve status)",
+      "command(curl -s http://127.0.0.1)",
+      "command(curl -fsS http://127.0.0.1)"
+    ],
+    "deny": [
+      "command(rm -rf)",
+      "command(sudo)",
+      "command(make purge)",
+      "command(git push --force)",
+      "command(git push -f)",
+      "command(git reset --hard)",
+      "command(docker system prune)",
+      "command(docker volume rm)",
+      "command(docker volume prune)",
+      "command(dd)",
+      "command(mkfs)"
+    ]
+  }
+}
+"""
+    claude_settings_json = """{
+  "permissions": {
+    "allow": [
+      "Bash(make check)",
+      "Bash(make test)",
+      "Bash(make format)",
+      "Bash(make typecheck)",
+      "Bash(make doctor)",
+      "Bash(make status)",
+      "Bash(make urls)",
+      "Bash(make logs:*)",
+      "Bash(make pull-bugs)",
+      "Bash(make verify-backup:*)",
+      "Bash(make swarm-status)",
+      "Bash(make help)",
+      "Bash(uv run pytest:*)",
+      "Bash(uv run ruff:*)",
+      "Bash(uv run crapload doctor:*)",
+      "Bash(uv run crapload manifest:*)",
+      "Bash(uv run crapload routes:*)",
+      "Bash(uv run crapload schema:*)",
+      "Bash(uv run crapload logs:*)",
+      "Bash(uv run crapload pull-bugs:*)",
+      "Bash(uv run crapload swarm status:*)",
+      "Bash(bun run --cwd client format:*)",
+      "Bash(bun run --cwd client typecheck)",
+      "Bash(bun run --cwd client build)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git branch:*)",
+      "Bash(git show:*)",
+      "Bash(docker ps:*)",
+      "Bash(docker compose ps:*)",
+      "Bash(docker compose logs:*)",
+      "Bash(docker service ls:*)",
+      "Bash(docker service logs:*)",
+      "Bash(tailscale status:*)",
+      "Bash(tailscale serve status:*)",
+      "Bash(curl -s http://127.0.0.1:*)",
+      "Bash(curl -fsS http://127.0.0.1:*)",
+      "mcp__crapload__*",
+      "mcp__playwright__*"
+    ],
+    "deny": [
+      "Bash(rm -rf:*)",
+      "Bash(sudo:*)",
+      "Bash(make purge:*)",
+      "Bash(git push --force:*)",
+      "Bash(git push -f:*)",
+      "Bash(git reset --hard:*)",
+      "Bash(docker system prune:*)",
+      "Bash(docker volume rm:*)",
+      "Bash(docker volume prune:*)",
+      "Bash(dd:*)",
+      "Bash(mkfs:*)"
+    ]
   }
 }
 """
     _write_file(root / ".agents" / "plugins" / "crapload-app" / "plugin.json", agent_plugin_json)
     _write_file(root / ".agents" / "plugins" / "crapload-app" / "mcp_config.json", agent_mcp_json)
+    _write_file(root / ".agents" / "permissions.example.json", agent_permissions_example)
+    _write_file(root / ".claude" / "settings.json", claude_settings_json)
     _write_file(root / ".githooks" / "pre-commit", pre_commit, executable=True)
     _write_file(root / ".githooks" / "commit-msg", commit_msg, executable=True)
 
     _write_file(root / "server" / "__init__.py", "")
     _write_file(root / "server" / "settings.py", server_settings)
     _write_file(root / "server" / "models.py", server_models)
+    _write_file(root / "server" / "services.py", server_services)
     _write_file(root / "server" / "views.py", server_views)
     _write_file(root / "server" / "routes.py", server_routes)
     _write_file(root / "server" / "app.py", server_app)
@@ -945,14 +1822,29 @@ async def test_status_endpoint() -> None:
     _write_file(root / "client" / "index.html", client_html)
     _write_file(root / "client" / "tsconfig.json", client_tsconfig)
     _write_file(root / "client" / "vite.config.ts", client_vite)
+    _write_file(root / "client" / "src" / "env.d.ts", client_env_dts)
     _write_file(root / "client" / "src" / "style.css", client_css)
     _write_file(root / "client" / "src" / "main.ts", client_main)
+    _write_file(root / "client" / "src" / "ssr.ts", client_ssr)
     _write_file(root / "client" / "src" / "App.vue", client_app_vue)
-    _write_file(root / "client" / "src" / "pages" / "HomePage.vue", client_home_vue)
+
+    pages_template_dir = Path(__file__).resolve().parent / "templates" / "pages"
+    copied_pages = False
+    if pages_template_dir.is_dir():
+        for page_file in sorted(pages_template_dir.glob("*.vue")):
+            _write_file(
+                root / "client" / "src" / "pages" / page_file.name,
+                page_file.read_text(encoding="utf-8"),
+            )
+            copied_pages = True
+    if not copied_pages:
+        _write_file(root / "client" / "src" / "pages" / "HomePage.vue", client_home_vue)
+
     _write_file(root / "client" / "src" / "generated" / "backend.ts", client_backend_ts)
 
     _write_file(root / "tests" / "__init__.py", "")
     _write_file(root / "tests" / "test_app.py", test_app_py)
+    _write_file(root / "tests" / "test_architecture_guardrails.py", test_guardrails_py)
 
     if with_git:
         git_bin = shutil.which("git")

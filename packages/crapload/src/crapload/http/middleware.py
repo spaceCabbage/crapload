@@ -13,7 +13,7 @@ from typing import Any
 
 from crapload.http.exceptions import BadRequestError, ConflictError, ForbiddenError, HTTPException
 from crapload.http.request import Request
-from crapload.http.response import JSONResponse, Response, StreamingResponse
+from crapload.http.response import HTMLResponse, JSONResponse, Response, StreamingResponse
 from crapload.logging import get_logger, request_id_var
 from crapload.utils.crypto import (
     SignatureError,
@@ -83,15 +83,28 @@ class ExceptionMiddleware:
                 "Unhandled exception during request",
                 extra={"method": request.method, "path": request.path},
             )
-            detail = str(exc) if self._is_debug(request) else "Internal server error"
-            return JSONResponse(
-                {
-                    "error": detail,
-                    "code": "internal_server_error",
-                    "details": None,
-                },
-                status_code=500,
+            if not self._is_debug(request):
+                return JSONResponse(
+                    {
+                        "error": "Internal server error",
+                        "code": "internal_server_error",
+                        "details": None,
+                    },
+                    status_code=500,
+                )
+
+            from crapload.http.debug_errors import (
+                build_ai_error_payload,
+                render_debug_error_html,
             )
+
+            accept = request.headers.get("accept", "").lower()
+            wants_ai_json = bool(request.headers.get("x-crapload-ai-trace")) or (
+                "application/json" in accept
+            )
+            if not wants_ai_json and "text/html" in accept:
+                return HTMLResponse(render_debug_error_html(request, exc), status_code=500)
+            return JSONResponse(build_ai_error_payload(request, exc), status_code=500)
 
 
 class AllowedHostsMiddleware:
@@ -173,7 +186,7 @@ class SecurityHeadersMiddleware:
             f"default-src 'self'; "
             f"script-src 'self' 'nonce-{nonce}'; "
             f"style-src 'self' 'unsafe-inline'; "
-            f"img-src 'self' data: https:; "
+            f"img-src 'self' data: blob: https:; "
             f"font-src 'self' data:; "
             f"connect-src 'self' wss: ws:; "
             f"frame-ancestors 'none'"
@@ -419,14 +432,232 @@ class IdempotencyMiddleware:
         return response
 
 
+class BodySizeLimitMiddleware:
+    """Reject oversized HTTP request bodies with ``413 Payload Too Large``."""
+
+    def __init__(self, *, max_bytes: int | None = None) -> None:
+        self._max_bytes = int(max_bytes) if max_bytes is not None else None
+
+    def _limit(self, request: Request) -> int:
+        if self._max_bytes is not None:
+            return self._max_bytes
+        if request.app is not None:
+            return max(1, int(request.app.settings.max_request_body_bytes))
+        return 10 * 1024 * 1024
+
+    async def __call__(self, request: Request, call_next: CallNext) -> Response:
+        if request.method in _SAFE_METHODS:
+            return await call_next(request)
+
+        limit = self._limit(request)
+        raw_len = request.headers.get("content-length", "").strip()
+        if raw_len:
+            try:
+                content_len = int(raw_len)
+            except ValueError as exc:
+                raise BadRequestError("Invalid Content-Length header") from exc
+            if content_len > limit:
+                return JSONResponse(
+                    {
+                        "error": f"Request body exceeds maximum size of {limit} bytes",
+                        "code": "payload_too_large",
+                        "details": {"max_bytes": limit},
+                    },
+                    status_code=413,
+                )
+
+        body = await request.body()
+        if len(body) > limit:
+            return JSONResponse(
+                {
+                    "error": f"Request body exceeds maximum size of {limit} bytes",
+                    "code": "payload_too_large",
+                    "details": {"max_bytes": limit},
+                },
+                status_code=413,
+            )
+        return await call_next(request)
+
+
+class CORSMiddleware:
+    """Strict allowlist CORS policy failing closed on ``*`` + credentials."""
+
+    def __init__(
+        self,
+        *,
+        allowed_origins: Sequence[str] | None = None,
+        allow_credentials: bool | None = None,
+        allow_methods: Sequence[str] = ("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"),
+        allow_headers: Sequence[str] = (
+            "Authorization",
+            "Content-Type",
+            "X-CSRF-Token",
+            "Idempotency-Key",
+            "X-Workspace-Id",
+        ),
+        max_age: int = 600,
+    ) -> None:
+        self._allowed_origins = list(allowed_origins) if allowed_origins is not None else None
+        self._allow_credentials = allow_credentials
+        self.allow_methods = ", ".join(m.upper() for m in allow_methods)
+        self.allow_headers = ", ".join(allow_headers)
+        self.max_age = max(0, int(max_age))
+
+    def _config(self, request: Request) -> tuple[list[str], bool]:
+        origins = (
+            self._allowed_origins
+            if self._allowed_origins is not None
+            else (
+                list(request.app.settings.cors_allowed_origins) if request.app is not None else []
+            )
+        )
+        creds = (
+            self._allow_credentials
+            if self._allow_credentials is not None
+            else (
+                bool(request.app.settings.cors_allow_credentials)
+                if request.app is not None
+                else True
+            )
+        )
+        return origins, creds
+
+    async def __call__(self, request: Request, call_next: CallNext) -> Response:
+        origin = request.headers.get("origin", "").strip()
+        origins, allow_creds = self._config(request)
+        if not origin or not origins:
+            return await call_next(request)
+
+        if "*" in origins and allow_creds:
+            raise ForbiddenError(
+                "Wildcard CORS origin '*' is forbidden when credentials are enabled",
+                code="insecure_cors_config",
+            )
+
+        is_allowed = "*" in origins or origin in origins
+        if request.method == "OPTIONS" and request.headers.get("access-control-request-method"):
+            resp = Response(status_code=204 if is_allowed else 403)
+        else:
+            resp = await call_next(request)
+
+        resp.set_header("Vary", "Origin")
+        if is_allowed:
+            resp.set_header("Access-Control-Allow-Origin", "*" if "*" in origins else origin)
+            if allow_creds:
+                resp.set_header("Access-Control-Allow-Credentials", "true")
+            if request.method == "OPTIONS":
+                resp.set_header("Access-Control-Allow-Methods", self.allow_methods)
+                resp.set_header("Access-Control-Allow-Headers", self.allow_headers)
+                resp.set_header("Access-Control-Max-Age", str(self.max_age))
+        return resp
+
+
+class MaintenanceMiddleware:
+    """Return ``503 Service Unavailable`` while maintenance mode is active."""
+
+    def __init__(
+        self,
+        *,
+        exempt_prefixes: Sequence[str] = ("/api/health", "/api/ping", "/admin"),
+        redis_key: str = "crapload:maintenance",
+    ) -> None:
+        self.exempt_prefixes = tuple(exempt_prefixes)
+        self.redis_key = redis_key
+
+    async def _is_maintenance(self, request: Request) -> bool:
+        app = request.app
+        if app is not None and bool(app.settings.maintenance_mode):
+            return True
+        redis = app.redis if app is not None else None
+        if redis is not None:
+            try:
+                val = await redis.get(self.redis_key)
+                text = val.decode("utf-8") if isinstance(val, bytes) else str(val or "")
+                return text.strip().lower() in {"1", "true", "on", "yes"}
+            except Exception:
+                return False
+        return False
+
+    async def __call__(self, request: Request, call_next: CallNext) -> Response:
+        if any(request.path.startswith(prefix) for prefix in self.exempt_prefixes):
+            return await call_next(request)
+        if not await self._is_maintenance(request):
+            return await call_next(request)
+
+        accept = request.headers.get("accept", "").lower()
+        headers = {"Retry-After": "60"}
+        if "text/html" in accept and "application/json" not in accept:
+            html = (
+                "<!doctype html><html><head><title>Scheduled Maintenance</title>"
+                "<style>body{font-family:system-ui,sans-serif;background:#0b1020;color:#e5e7eb;"
+                "display:grid;place-items:center;min-height:100vh;margin:0;padding:24px}"
+                ".box{max-width:460px;background:#111827;border:1px solid #1f2937;"
+                "border-radius:16px;padding:28px;text-align:center}</style></head>"
+                "<body><div class='box'><h1>Back Shortly</h1>"
+                "<p>Scheduled maintenance is in progress. Please retry in a moment.</p>"
+                "</div></body></html>"
+            )
+            return HTMLResponse(html, status_code=503, headers=headers)
+        return JSONResponse(
+            {
+                "error": "Service temporarily unavailable for maintenance",
+                "code": "maintenance_mode",
+                "details": {"retry_after": 60},
+            },
+            status_code=503,
+            headers=headers,
+        )
+
+
+class QueryProfilerMiddleware:
+    """Profile per-request SQL counts, detect N+1 loops, and set dev trace headers."""
+
+    def __init__(self, *, n1_threshold: int = 3) -> None:
+        self.n1_threshold = max(2, int(n1_threshold))
+
+    async def __call__(self, request: Request, call_next: CallNext) -> Response:
+        app = request.app
+        debug = bool(app.settings.debug) if app is not None else False
+        strict = bool(app.settings.strict_n1_check) if app is not None else False
+        if not debug and not strict:
+            return await call_next(request)
+
+        from crapload.db.profiler import start_request_profiler, stop_request_profiler
+
+        profiler, token = start_request_profiler()
+        try:
+            response = await call_next(request)
+            warnings = profiler.n1_warnings(threshold=self.n1_threshold)
+            if warnings:
+                summary = "; ".join(f"{w['count']}x {w['normalized_sql']}" for w in warnings)
+                _logger.warning(
+                    "Detected N+1 SQL query pattern on %s %s: %s",
+                    request.method,
+                    request.path,
+                    summary,
+                )
+                if strict:
+                    raise RuntimeError(f"STRICT_N1_CHECK failed: {summary}")
+            if debug:
+                response.set_header("X-Crapload-Queries", str(profiler.count))
+                response.set_header("X-Crapload-N1-Warnings", str(len(warnings)))
+            return response
+        finally:
+            stop_request_profiler(token)
+
+
 __all__ = [
     "AllowedHostsMiddleware",
+    "BodySizeLimitMiddleware",
+    "CORSMiddleware",
     "CSRFMiddleware",
     "CallNext",
     "ExceptionMiddleware",
     "IdempotencyMiddleware",
     "IdempotencyStore",
+    "MaintenanceMiddleware",
     "Middleware",
+    "QueryProfilerMiddleware",
     "RequestLoggingMiddleware",
     "SecurityHeadersMiddleware",
 ]

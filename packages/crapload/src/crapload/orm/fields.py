@@ -127,8 +127,13 @@ class Field:
             db_type=self.db_type,
         )
 
+    def to_db(self, value: Any) -> Any:
+        """Transform a Python value prior to parameterized SQL persistence."""
+        return value
+
     def sql_param(self, value: Any) -> tuple[str, Any]:
         """Return ``(placeholder_sql, param_value)`` for parameterized SQL writes/filters."""
+        value = self.to_db(value)
         if value is None:
             return "%s", None
         pg = self.pg_type().upper()
@@ -444,12 +449,81 @@ class VectorField(Field):
                 raise ValidationError({label: [f"{label} elements must be finite numbers"]})
 
 
+_ACTIVE_FIELD_ENCRYPTION_KEY: str = ""
+_ENV_KEY_FALLBACK: str = "crapload-insecure-dev-key-change-me"
+
+
+def set_field_encryption_key(secret: str | None) -> None:
+    """Configure process-active encryption key for ``EncryptedField`` instances."""
+    global _ACTIVE_FIELD_ENCRYPTION_KEY
+    _ACTIVE_FIELD_ENCRYPTION_KEY = (secret or "").strip()
+
+
+def get_field_encryption_key(env_var: str = "FIELD_ENCRYPTION_KEY") -> str:
+    """Resolve active encryption key from runtime config, env vars, or ``SECRET_KEY``."""
+    import os
+
+    from crapload.utils.crypto import SignatureError  # noqa: F401
+
+    if _ACTIVE_FIELD_ENCRYPTION_KEY:
+        return _ACTIVE_FIELD_ENCRYPTION_KEY
+    for candidate in (env_var, "FIELD_ENCRYPTION_KEY", "SECRET_KEY"):
+        val = os.environ.get(candidate, "").strip()
+        if val:
+            return val
+    return _ENV_KEY_FALLBACK
+
+
+class EncryptedField(Field):
+    """Text field transparently encrypted at rest using Encrypt-then-MAC AEAD."""
+
+    def __init__(self, *, key_env: str = "FIELD_ENCRYPTION_KEY", **kwargs: Any) -> None:
+        self.key_env = key_env
+        kwargs.setdefault("db_type", "TEXT")
+        kwargs.setdefault("python_type", str)
+        super().__init__(**kwargs)
+
+    def _resolve_key(self) -> str:
+        return get_field_encryption_key(self.key_env)
+
+    def to_db(self, value: Any) -> Any:
+        if value is None:
+            return None
+        text = str(value)
+        if text == "" or text.startswith("enc$v1$"):
+            return text
+        from crapload.utils.crypto import encrypt_value
+
+        return encrypt_value(text, self._resolve_key(), salt=f"field:{self.column_name}")
+
+    def from_db(self, value: Any) -> Any:
+        if value is None:
+            return None
+        if isinstance(value, str) and value.startswith("enc$v1$"):
+            import os
+
+            from crapload.utils.crypto import decrypt_value
+
+            fallbacks = [
+                os.environ.get("SECRET_KEY", "").strip(),
+                _ENV_KEY_FALLBACK,
+            ]
+            return decrypt_value(
+                value,
+                self._resolve_key(),
+                salt=f"field:{self.column_name}",
+                fallback_secrets=fallbacks,
+            )
+        return value
+
+
 def utc_now() -> datetime.datetime:
     return datetime.datetime.now(datetime.UTC)
 
 
 __all__ = [
     "EmailField",
+    "EncryptedField",
     "Field",
     "ForeignKey",
     "ForeignKeyIdDescriptor",
@@ -458,5 +532,7 @@ __all__ = [
     "SearchVectorField",
     "ValidationError",
     "VectorField",
+    "get_field_encryption_key",
+    "set_field_encryption_key",
     "utc_now",
 ]
