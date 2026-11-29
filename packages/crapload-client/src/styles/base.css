@@ -1,0 +1,100 @@
+@import 'tailwindcss';
+@import './theme.css';
+
+@source '../components';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --keyboard-height: 0px;
+  color-scheme: light;
+}
+
+.dark {
+  color-scheme: dark;
+  --color-background: oklch(14% 0.012 256);
+  --color-foreground: oklch(95.5% 0.006 252);
+  --color-muted: oklch(21.5% 0.014 256);
+  --color-muted-foreground: oklch(68% 0.016 254);
+  --color-border: oklch(27.5% 0.015 256);
+  --color-input: oklch(30% 0.016 256);
+  --color-ring: oklch(65% 0.185 262);
+  --color-card: oklch(17.5% 0.013 256);
+  --color-card-foreground: oklch(95.5% 0.006 252);
+  --color-popover: oklch(18.5% 0.014 256);
+  --color-popover-foreground: oklch(95.5% 0.006 252);
+
+  --color-primary: var(--color-primary-500);
+  --color-primary-foreground: oklch(99% 0.004 262);
+  --color-secondary: oklch(26% 0.016 254);
+  --color-secondary-foreground: oklch(94% 0.006 252);
+  --color-accent: var(--color-accent-500);
+  --color-accent-foreground: oklch(99% 0.004 296);
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    -webkit-tap-highlight-color: transparent;
+    text-size-adjust: 100%;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+  }
+
+  body {
+    background-color: var(--color-background);
+    color: var(--color-foreground);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  ::selection {
+    background-color: color-mix(in oklab, var(--color-primary) 24%, transparent);
+    color: var(--color-foreground);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-ring);
+    outline-offset: 2px;
+  }
+}
+
+/* Edge-to-edge safe-area & virtual keyboard utilities */
+@utility pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+@utility pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@utility ps-safe {
+  padding-inline-start: env(safe-area-inset-left, 0px);
+}
+
+@utility pe-safe {
+  padding-inline-end: env(safe-area-inset-right, 0px);
+}
+
+@utility min-h-dvh-safe {
+  min-height: 100dvh;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@utility pb-keyboard {
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + var(--keyboard-height, 0px));
+}
+
+[dir='rtl'] .ps-safe {
+  padding-inline-start: env(safe-area-inset-right, 0px);
+}
+
+[dir='rtl'] .pe-safe {
+  padding-inline-end: env(safe-area-inset-left, 0px);
+}

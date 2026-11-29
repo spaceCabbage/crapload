@@ -1,0 +1,127 @@
+@theme {
+  /* Fonts */
+  --font-sans:
+    'Inter Variable', 'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
+    'Segoe UI', Roboto, sans-serif;
+  --font-display: 'Inter Variable', 'Inter', ui-sans-serif, system-ui, sans-serif;
+  --font-mono:
+    'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Semantic Surfaces & Ink (overridden in .dark in base.css) */
+  --color-background: oklch(99.2% 0.002 250);
+  --color-foreground: oklch(16.5% 0.014 255);
+  --color-muted: oklch(95.5% 0.006 250);
+  --color-muted-foreground: oklch(48.5% 0.018 255);
+  --color-border: oklch(89.5% 0.009 252);
+  --color-input: oklch(87% 0.011 252);
+  --color-ring: oklch(56% 0.21 262);
+  --color-card: oklch(100% 0 0);
+  --color-card-foreground: oklch(16.5% 0.014 255);
+  --color-popover: oklch(100% 0 0);
+  --color-popover-foreground: oklch(16.5% 0.014 255);
+
+  /* Primary (Indigo / Electric Cobalt) */
+  --color-primary-50: oklch(96.5% 0.018 262);
+  --color-primary-100: oklch(92.5% 0.038 262);
+  --color-primary-200: oklch(85.5% 0.075 262);
+  --color-primary-300: oklch(76.5% 0.125 262);
+  --color-primary-400: oklch(66.5% 0.178 262);
+  --color-primary-500: oklch(58% 0.215 262);
+  --color-primary-600: oklch(51.5% 0.222 262);
+  --color-primary-700: oklch(44.5% 0.205 262);
+  --color-primary-800: oklch(37.5% 0.168 262);
+  --color-primary-900: oklch(31.5% 0.128 262);
+  --color-primary-950: oklch(22.5% 0.088 262);
+  --color-primary: var(--color-primary-600);
+  --color-primary-foreground: oklch(99% 0.004 262);
+
+  /* Secondary (Cool Slate) */
+  --color-secondary-50: oklch(97.5% 0.004 252);
+  --color-secondary-100: oklch(94.5% 0.008 252);
+  --color-secondary-200: oklch(88.5% 0.012 252);
+  --color-secondary-300: oklch(79% 0.016 252);
+  --color-secondary-400: oklch(64% 0.02 252);
+  --color-secondary-500: oklch(52% 0.022 252);
+  --color-secondary-600: oklch(42% 0.02 252);
+  --color-secondary-700: oklch(34% 0.018 252);
+  --color-secondary-800: oklch(26% 0.015 252);
+  --color-secondary-900: oklch(20% 0.012 252);
+  --color-secondary-950: oklch(14% 0.009 252);
+  --color-secondary: var(--color-secondary-200);
+  --color-secondary-foreground: var(--color-secondary-900);
+
+  /* Accent (Vibrant Violet) */
+  --color-accent-50: oklch(96.8% 0.018 296);
+  --color-accent-100: oklch(92.8% 0.042 296);
+  --color-accent-200: oklch(86% 0.082 296);
+  --color-accent-300: oklch(76.5% 0.14 296);
+  --color-accent-400: oklch(66.5% 0.195 296);
+  --color-accent-500: oklch(58.5% 0.232 296);
+  --color-accent-600: oklch(51.5% 0.238 296);
+  --color-accent-700: oklch(44.5% 0.215 296);
+  --color-accent-800: oklch(37.5% 0.175 296);
+  --color-accent-900: oklch(31% 0.132 296);
+  --color-accent-950: oklch(22% 0.09 296);
+  --color-accent: var(--color-accent-600);
+  --color-accent-foreground: oklch(99% 0.004 296);
+
+  /* Success (Emerald) */
+  --color-success-50: oklch(97% 0.02 158);
+  --color-success-100: oklch(93.5% 0.045 158);
+  --color-success-200: oklch(87% 0.088 158);
+  --color-success-300: oklch(78.5% 0.135 158);
+  --color-success-400: oklch(69.5% 0.165 158);
+  --color-success-500: oklch(61.5% 0.172 158);
+  --color-success-600: oklch(53.5% 0.162 158);
+  --color-success-700: oklch(45% 0.138 158);
+  --color-success-800: oklch(37.5% 0.112 158);
+  --color-success-900: oklch(31% 0.088 158);
+  --color-success-950: oklch(21.5% 0.062 158);
+  --color-success: var(--color-success-600);
+  --color-success-foreground: oklch(99% 0.004 158);
+
+  /* Warning (Amber) */
+  --color-warning-50: oklch(98% 0.022 86);
+  --color-warning-100: oklch(95% 0.055 86);
+  --color-warning-200: oklch(89.5% 0.105 84);
+  --color-warning-300: oklch(83.5% 0.148 80);
+  --color-warning-400: oklch(77.5% 0.172 74);
+  --color-warning-500: oklch(72% 0.178 68);
+  --color-warning-600: oklch(62.5% 0.165 60);
+  --color-warning-700: oklch(52% 0.142 54);
+  --color-warning-800: oklch(43% 0.112 48);
+  --color-warning-900: oklch(36% 0.088 45);
+  --color-warning-950: oklch(25% 0.062 44);
+  --color-warning: var(--color-warning-500);
+  --color-warning-foreground: oklch(18% 0.028 60);
+
+  /* Error (Rose) */
+  --color-error-50: oklch(96.8% 0.018 18);
+  --color-error-100: oklch(93% 0.04 18);
+  --color-error-200: oklch(86.5% 0.082 18);
+  --color-error-300: oklch(77.5% 0.138 18);
+  --color-error-400: oklch(67.5% 0.192 18);
+  --color-error-500: oklch(59.5% 0.222 18);
+  --color-error-600: oklch(52.5% 0.218 18);
+  --color-error-700: oklch(45% 0.192 18);
+  --color-error-800: oklch(38% 0.155 18);
+  --color-error-900: oklch(32% 0.122 18);
+  --color-error-950: oklch(22.5% 0.085 18);
+  --color-error: var(--color-error-600);
+  --color-error-foreground: oklch(99% 0.004 18);
+
+  /* Info (Sky) */
+  --color-info-50: oklch(97% 0.018 232);
+  --color-info-100: oklch(93.5% 0.038 232);
+  --color-info-200: oklch(87% 0.075 232);
+  --color-info-300: oklch(78.5% 0.118 232);
+  --color-info-400: oklch(69% 0.152 232);
+  --color-info-500: oklch(60.5% 0.168 234);
+  --color-info-600: oklch(52.5% 0.162 236);
+  --color-info-700: oklch(44.5% 0.14 238);
+  --color-info-800: oklch(37% 0.112 240);
+  --color-info-900: oklch(31% 0.086 242);
+  --color-info-950: oklch(22% 0.06 244);
+  --color-info: var(--color-info-600);
+  --color-info-foreground: oklch(99% 0.004 232);
+}
