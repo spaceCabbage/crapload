@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "crapload": {
+      "command": "uv",
+      "args": ["run", "crapload", "mcp"]
+    }
+  }
+}

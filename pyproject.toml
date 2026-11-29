@@ -32,11 +32,14 @@ packages = ["packages/crapload/src/crapload"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+markers = [
+  "integration: tests requiring live Postgres 17 and Valkey 8 services",
+]
 
 [tool.ruff]
 target-version = "py313"
 line-length = 100
-src = ["packages/crapload/src", "tests"]
+src = ["packages/crapload/src", "site", "starter", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]

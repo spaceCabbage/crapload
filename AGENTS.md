@@ -60,3 +60,8 @@ Keep imports strictly acyclic:
   ```bash
   make check
   ```
+
+## 6. Repo-Local Agent Skills & MCP Setup
+- **Workspace Skills (`.agents/skills/`)**: Load `crapload-feature-slice`, `crapload-stripe-billing`, `crapload-liveview-ssr`, `crapload-ops-security`, or `crapload-framework-dev` when working in those domains.
+- **Built-In `crapload` MCP Plugin (`.agents/plugins/crapload-dev/`)**: Exposes `crapload mcp` (`crapload_doctor`, `crapload_routes`, `crapload_schema`, `crapload_docs`) over stdlib stdio JSON-RPC.
+- **Global MCPs**: Use global `context7` (Vue 3, Tailwind v4, Vite, Caddy v2 docs) and `playwright` (headless Chromium E2E & visual checks) without duplicating them in project configs.
