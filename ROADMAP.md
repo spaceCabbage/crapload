@@ -10,7 +10,7 @@ Master issue and task tracker for building `crapload` across all 5 phases. Updat
 | Phase 1 | Served-Ready Docs & Core Python Framework (`utils` -> `testing` + OpenAPI/Metrics/ORM Mixins) | 22 | 22 | Complete |
 | Phase 2 | Native WS Bridge, Presence, `@backend` Codegen, `@crapload/client`, Offline Sync, Bun SSR, `LiveView` | 10 | 10 | Complete |
 | Phase 3 | Auth Suite, Passkeys/OAuth2, Workspaces, i18n/RTL, 32+ Mobile UI Kit, PWA/Web Push | 12 | 12 | Complete |
-| Phase 4 | Per-App `/admin` Control Plane, Jobs, Email, Media/S3, Webhooks, Stripe Billing, AI/LLM, Error Inbox | 0 | 13 | Planned |
+| Phase 4 | Per-App `/admin` Control Plane, Jobs, Email, Media/S3, Webhooks, Stripe Billing, AI/LLM, Error Inbox | 13 | 13 | Complete |
 | Phase 5 | `ops/` Hardening & Backups, CLI/Scaffold/Docker, `starter/` + CI, `site/` App & E2E | 0 | 11 | Planned |
 
 ---
@@ -82,19 +82,19 @@ Master issue and task tracker for building `crapload` across all 5 phases. Updat
 - [x] `#050` Verify Phase 3 Python checks + `bun run typecheck` + `bun run build`
 
 ## Phase 4 — Batteries, Billing, AI/LLM & Per-App `/admin` Control Plane
-- [ ] `#051` Implement Postgres `SKIP LOCKED` persistent job queue, retries, dead-letter table, and cron scheduler
-- [ ] `#052` Implement Email engine (dev console + `/dev/mailbox` live preview UI + Prod Resend API & SMTP)
-- [ ] `#053` Implement Media & File Storage (local `/data/mediafiles` + pure-Python S3 SigV4 client + MIME checks)
-- [ ] `#054` Implement Feature Flags & Dynamic Runtime Settings (Valkey-cached, zero-redeploy)
-- [ ] `#055` Implement In-App Realtime Notification Center (DB + WS toast/badge push + mobile drawer)
-- [ ] `#056` Implement Security & Model Audit Log wired to auth/model signals
-- [ ] `#057` Implement Self-Hosted Error Inbox (`ErrorGroup`/`ErrorEvent` fingerprinting, server + browser error capture) & Outbound Alerting Hooks (Slack/Discord/Telegram/webhook)
-- [ ] `#058` Implement Inbound Webhooks (HMAC verification + Postgres dedupe + job dispatch) & Outbound Webhooks (HMAC signing, retries, delivery log)
-- [ ] `#059` Implement Comprehensive Pure-Stdlib Stripe Billing (`Plan`, `Subscription`, `Order`/`Invoice`, `CreditTransaction`, `UsageEvent`, `Entitlement`, seat sync, metered usage, Customer Portal, `HasEntitlement`/`WithinQuota`, verified webhook handler)
-- [ ] `#060` Implement Provider-Agnostic Streaming LLM Client (`crapload.ai`: OpenAI/Anthropic/Gemini/Ollama, structured JSON, WS/LiveView token streaming, `AIUsageRecord` ledger, `WithinAIBudget`)
-- [ ] `#061` Build LiveView `/admin` Model CRUD (`@admin.register`, `list_display`, `search_fields`, `list_filter`, bulk actions, CSV/JSON export, `SoftDeleteModel` Trash Bin)
-- [ ] `#062` Build `/admin` Users/Sessions/RBAC/Impersonation, Live Ops/Metrics, Jobs/Cron, Flags, Mail, Audit, Error Inbox, Webhooks, Billing, and AI consoles (with `ADMIN_ALLOWED_IPS` guard)
-- [ ] `#063` Add Phase 4 batteries, billing, AI, and `/admin` integration tests
+- [x] `#051` Implement Postgres `SKIP LOCKED` persistent job queue, retries, dead-letter table, and cron scheduler
+- [x] `#052` Implement Email engine (dev console + `/dev/mailbox` live preview UI + Prod Resend API & SMTP)
+- [x] `#053` Implement Media & File Storage (local `/data/mediafiles` + pure-Python S3 SigV4 client + MIME checks)
+- [x] `#054` Implement Feature Flags & Dynamic Runtime Settings (Valkey-cached, zero-redeploy)
+- [x] `#055` Implement In-App Realtime Notification Center (DB + WS toast/badge push + mobile drawer)
+- [x] `#056` Implement Security & Model Audit Log wired to auth/model signals
+- [x] `#057` Implement Self-Hosted Error Inbox (`ErrorGroup`/`ErrorEvent` fingerprinting, server + browser error capture) & Outbound Alerting Hooks (Slack/Discord/Telegram/webhook)
+- [x] `#058` Implement Inbound Webhooks (HMAC verification + Postgres dedupe + job dispatch) & Outbound Webhooks (HMAC signing, retries, delivery log)
+- [x] `#059` Implement Comprehensive Pure-Stdlib Stripe Billing (`Plan`, `Subscription`, `Order`/`Invoice`, `CreditTransaction`, `UsageEvent`, `Entitlement`, seat sync, metered usage, Customer Portal, `HasEntitlement`/`WithinQuota`, verified webhook handler)
+- [x] `#060` Implement Provider-Agnostic Streaming LLM Client (`crapload.ai`: OpenAI/Anthropic/Gemini/Ollama, structured JSON, WS/LiveView token streaming, `AIUsageRecord` ledger, `WithinAIBudget`)
+- [x] `#061` Build LiveView `/admin` Model CRUD (`@admin.register`, `list_display`, `search_fields`, `list_filter`, bulk actions, CSV/JSON export, `SoftDeleteModel` Trash Bin)
+- [x] `#062` Build `/admin` Users/Sessions/RBAC/Impersonation, Live Ops/Metrics, Jobs/Cron, Flags, Mail, Audit, Error Inbox, Webhooks, Billing, and AI consoles (with `ADMIN_ALLOWED_IPS` guard)
+- [x] `#063` Add Phase 4 batteries, billing, AI, and `/admin` integration tests
 
 ## Phase 5 — Ops Hardening, CLI, Scaffolder, `starter/`, `site/` App & E2E
 - [ ] `#064` Implement `ops/provision.sh` (Debian 13 / Ubuntu 24.04 hardening: non-root user, SSH/Tailscale-only, UFW + `DOCKER-USER`, fail2ban, unattended-upgrades, sysctl, swap, Docker daemon hardening)
