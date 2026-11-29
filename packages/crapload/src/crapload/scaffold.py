@@ -277,6 +277,9 @@ dependencies = [
   "crapload>=0.1.0",
 ]
 {uv_sources_block}
+[tool.hatch.build.targets.wheel]
+packages = ["server"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
@@ -648,8 +651,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /
     pip install --no-cache-dir uv==0.6.14
 WORKDIR /app
 COPY pyproject.toml uv.lock* VERSION ./
-RUN uv sync --no-dev
+RUN uv sync --no-dev --no-install-project
 COPY server ./server
+RUN uv sync --no-dev
 RUN mkdir -p /app/data/logs /app/data/mediafiles /app/data/staticfiles && chown -R app:app /app
 USER 10001:10001
 EXPOSE 8000

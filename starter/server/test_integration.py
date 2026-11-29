@@ -73,8 +73,8 @@ async def test_postgres_migrations_crud_tenant_and_jobs(tmp_path: Path) -> None:
 
             registry = TaskRegistry()
 
-            async def echo_task(payload: dict[str, str]) -> str:
-                return payload["msg"]
+            async def echo_task(msg: str) -> str:
+                return msg
 
             registry.register(echo_task, name="int.echo")
 

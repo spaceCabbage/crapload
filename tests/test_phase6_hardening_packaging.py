@@ -8,6 +8,7 @@ import hashlib
 import hmac
 import json
 import secrets
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -338,6 +339,12 @@ def test_standalone_scaffold_and_upgrade_client(tmp_path: Path) -> None:
         assert "chmod 777" not in text, f"{rel} must not use chmod 777"
 
     assert (dest / "client" / "vendor" / "crapload-client" / "package.json").is_file()
+    pyproject_data = tomllib.loads((dest / "pyproject.toml").read_text(encoding="utf-8"))
+    assert pyproject_data["tool"]["hatch"]["build"]["targets"]["wheel"]["packages"] == ["server"]
+    dockerfile_text = (dest / "Dockerfile").read_text(encoding="utf-8")
+    assert dockerfile_text.index(
+        "RUN uv sync --no-dev --no-install-project"
+    ) < dockerfile_text.index("COPY server ./server")
     pkg = json.loads((dest / "client" / "package.json").read_text(encoding="utf-8"))
     assert pkg["dependencies"]["@crapload/client"] == "file:./vendor/crapload-client"
     assert "ssr" in pkg["scripts"]
