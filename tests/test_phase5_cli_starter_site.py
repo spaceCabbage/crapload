@@ -172,12 +172,14 @@ def test_cli_doctor_new_startapp_scaffold_routes_schema_and_docker_env(
     schema_data = json.loads(capsys.readouterr().out)
     assert "orm" in schema_data and "openapi" in schema_data
 
-    assert "git+https://github.com/benploni/crapload.git" in (
+    assert "git+https://github.com/spaceCabbage/crapload.git" in (
         project_dir / "pyproject.toml"
-    ).read_text(encoding="utf-8") or 'git = "https://github.com/benploni/crapload.git"' in (
+    ).read_text(encoding="utf-8") or 'git = "https://github.com/spaceCabbage/crapload.git"' in (
         project_dir / "pyproject.toml"
     ).read_text(encoding="utf-8")
     assert (project_dir / ".agents" / "plugins" / "crapload-app" / "mcp_config.json").is_file()
+    assert (project_dir / ".agents" / "permissions.example.json").is_file()
+    assert (project_dir / ".claude" / "settings.json").is_file()
 
     # Check DockerRunner env overrides
     (project_dir / ".env").write_text(
@@ -278,11 +280,12 @@ async def test_starter_template_security_ci_and_app() -> None:
     assert (starter / "server" / "test_integration.py").is_file()
 
     compose_txt = (starter / "docker-compose.yml").read_text(encoding="utf-8")
+    compose_dev_txt = (starter / "docker-compose.dev.yml").read_text(encoding="utf-8")
     assert "valkey/valkey:8.0-alpine" in compose_txt
-    assert "${BIND_IP:-127.0.0.1}:${POSTGRES_HOST_PORT:-5432}:5432" in compose_txt
-    assert "${BIND_IP:-127.0.0.1}:${REDIS_HOST_PORT:-6379}:6379" in compose_txt
-    assert "0.0.0.0:5432" not in compose_txt
-    assert "0.0.0.0:6379" not in compose_txt
+    assert "127.0.0.1:${POSTGRES_HOST_PORT:-5432}:5432" in compose_dev_txt
+    assert "127.0.0.1:${REDIS_HOST_PORT:-6379}:6379" in compose_dev_txt
+    assert "0.0.0.0:5432" not in compose_txt + compose_dev_txt
+    assert "0.0.0.0:6379" not in compose_txt + compose_dev_txt
     assert "cap_drop:" in compose_txt
 
     ci_txt = (starter / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
