@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root="$(git rev-parse --show-toplevel)"
+cd "$repo_root"
+
+staged_files="$(git diff --cached --name-only --diff-filter=ACMR)"
+if [ -z "$staged_files" ]; then
+  exit 0
+fi
+
+# 1. Block accidental commits of secrets, private keys, or .env files
+while IFS= read -r file; do
+  [ -z "$file" ] && continue
+  case "$file" in
+    .env|.env.*)
+      if [ "$file" != ".env.example" ] && [[ "$file" != *.env.example ]]; then
+        echo "ERROR: Refusing to commit env file: $file" >&2
+        exit 1
+      fi
+      ;;
+    *.pem|*.key|id_rsa|id_ed25519|*.p12|*.pfx)
+      echo "ERROR: Refusing to commit private key/certificate file: $file" >&2
+      exit 1
+      ;;
+  esac
+
+  if [ -f "$file" ]; then
+    if grep -nE 'BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY' "$file" >/dev/null 2>&1; then
+      echo "ERROR: Possible private key detected in staged file: $file" >&2
+      exit 1
+    fi
+    if [[ "$file" != *.md && "$file" != *.tmpl && "$file" != tests/* ]]; then
+      if grep -nE '^[[:space:]]*(SECRET_KEY|RESEND_API_KEY|AWS_SECRET_ACCESS_KEY|POSTGRES_PASSWORD)[[:space:]]*=[[:space:]]*["'\''][A-Za-z0-9+/=_-]{16,}["'\'']' "$file" >/dev/null 2>&1; then
+        echo "ERROR: Possible hardcoded secret detected in staged file: $file" >&2
+        exit 1
+      fi
+    fi
+  fi
+done <<< "$staged_files"
+
+# 2. Enforce Antigravity 24,000-byte limit on AGENTS.md files
+for agent_file in "AGENTS.md" "packages/crapload/src/crapload/templates/AGENTS.md.tmpl"; do
+  if [ -f "$agent_file" ]; then
+    byte_size="$(wc -c < "$agent_file" | tr -d ' ')"
+    if [ "$byte_size" -ge 24000 ]; then
+      echo "ERROR: $agent_file is ${byte_size} bytes (must be < 24000 bytes)" >&2
+      exit 1
+    fi
+  fi
+done
+
+# 3. Run ruff on staged Python files if uv + .venv are installed
+staged_py=()
+while IFS= read -r file; do
+  if [[ "$file" == *.py ]] && [ -f "$file" ]; then
+    staged_py+=("$file")
+  fi
+done <<< "$staged_files"
+
+if [ "${#staged_py[@]}" -gt 0 ] && command -v uv >/dev/null 2>&1 && [ -d ".venv" ]; then
+  uv run ruff check "${staged_py[@]}"
+fi

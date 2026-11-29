@@ -1,0 +1,43 @@
+# AGENTS.md — {{PROJECT_NAME}} App Developer & AI Guide
+
+This project runs on **Crapload** (modern async Python 3.13+ backend + Vue 3 / TypeScript / Tailwind v4 frontend with Bun Vue SSR, Postgres 17, Redis 7, and Caddy).
+
+## 1. Fast Orientation
+- **Domain**: `{{DOMAIN}}` (`ENVIRONMENT` in `.env`: `development` | `staging` | `production`).
+- **Backend**: `server/` — async Python models, migrations, CBVs (`PageView`, `ResourceView`, `ActionView`, `LiveView`), explicit `routes.py`, modules configured via `ENABLED_MODULES`.
+- **Frontend**: `client/` — Vue 3 `<script setup lang="ts">`, Tailwind v4 OKLCH `@theme`, `@phosphor-icons/vue`, and `@crapload/client` (`useQuery`, `useMutation`, `useSubscription`, `<LiveView>`, `<Link>`, `useHead`, `useAuth`, `useFlag`, `useTheme`).
+- **Data**: `./data/` (`logs/app.jsonl`, `mediafiles/`, `staticfiles/`). Never commit `.env` or secrets.
+
+## 2. Essential Commands (`Makefile` First)
+Always prefer `make` / `crapload` over raw `docker compose` or ad-hoc scripts:
+- `make setup` — Create `.env` with CSPRNG `SECRET_KEY`, sync deps, activate git hooks, build containers.
+- `make up` / `make up ts` — Start stack locally (`127.0.0.1`) or over Tailnet (`tailscale0`).
+- `make down` / `make restart` — Stop or restart app containers.
+- `make logs [s|c|r|d]` — Tail logs (`s`=server, `c`=client/SSR, `r`=redis, `d`=caddy).
+- `make migrations` / `make migrate` / `make rollback` — Django-style schema diff & transactional SQL migrations.
+- `make superuser` / `make seed` — Create admin user or run idempotent seeders.
+- `make test` / `make lint` — Run pytest + ruff + vue-tsc checks.
+- `make deploy ENV=staging|production` — Pre-deploy DB snapshot, migrate, `/health` gate, rollback on failure.
+- `make backup` / `make restore` — Encrypted Postgres + media backups to S3/R2.
+
+## 3. Machine-Readable AI Introspection
+Use these JSON commands before guessing routes, models, or logs:
+```bash
+uv run crapload routes --json         # Every registered PageView, ResourceView, LiveView, Action
+uv run crapload schema --json         # All ORM models, fields, FKs, and indexes
+uv run crapload doctor --json         # Config, DB, Redis, disk, and security posture checks
+uv run crapload logs --tail 100 --json
+```
+Dev-only browser tools (disabled in production): `/dev/showcase`, `/dev/mailbox`, `/dev/logs`, `/dev/queries`.
+
+## 4. Building Features (Golden Paths)
+1. **Add/Update a Model**: Inherit from `crapload.orm.BaseModel` (auto ULID `id`, `created_at`, `updated_at`). Add `ForeignKey`, `SearchVectorField`, `before_save`/`after_save` hooks as needed, then run `make migrations` and `make migrate`.
+2. **Expose Data (No Manual REST/Axios)**: Create a `ResourceView[Model, InSchema, OutSchema]` or `ActionView` with explicit `permission_classes` (`IsAuthenticated`, `HasPermission(...)`, `HasGroup(...)`) and `throttle_classes`. Register it in `routes.py` and run `make generate` (or auto-gen in dev) so `@backend` types update.
+3. **Render a Page**: Use `PageView` for SSR-rendered Vue pages (`client/src/pages/*.vue`) with server-injected initial props & SEO `<head>`, and use `useQuery(backend.<name>.list)` / `useMutation(backend.<name>.create)` in Vue. Use `<LiveView>` for real-time server-driven state.
+4. **UI Components**: Import from `@/components/ui` (Tailwind v4 OKLCH tokens + `useVariants`, mobile edge-to-edge safe-area ready). Never install Axios, Pinia, Vue Router, or TanStack Query — `@crapload/client` handles all of them.
+
+## 5. Security & Git Rules
+- Default `permission_classes = [IsAuthenticated]`; explicitly mark public endpoints `AllowAny`.
+- Registration & password reset are toggled via `AUTH_ALLOW_REGISTRATION` / `AUTH_ALLOW_PASSWORD_RESET` in `.env`.
+- Never expose Postgres (`5432`) or Redis (`6379`) on `0.0.0.0`.
+- Follow Conventional Commits (`feat(...)`, `fix(...)`, `docs(...)`, `ops(...)`, `test(...)`). Keep this `AGENTS.md` under 24,000 bytes.
