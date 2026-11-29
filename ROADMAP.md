@@ -11,7 +11,7 @@ Master issue and task tracker for building `crapload` across all 5 phases. Updat
 | Phase 2 | Native WS Bridge, Presence, `@backend` Codegen, `@crapload/client`, Offline Sync, Bun SSR, `LiveView` | 10 | 10 | Complete |
 | Phase 3 | Auth Suite, Passkeys/OAuth2, Workspaces, i18n/RTL, 32+ Mobile UI Kit, PWA/Web Push | 12 | 12 | Complete |
 | Phase 4 | Per-App `/admin` Control Plane, Jobs, Email, Media/S3, Webhooks, Stripe Billing, AI/LLM, Error Inbox | 13 | 13 | Complete |
-| Phase 5 | `ops/` Hardening & Backups, CLI/Scaffold/Docker, `starter/` + CI, `site/` App & E2E | 0 | 11 | Planned |
+| Phase 5 | `ops/` Hardening & Backups, CLI/Scaffold/Docker, `starter/` + CI, `site/` App, Guardrails & MCP | 17 | 17 | Complete |
 
 ---
 
@@ -96,15 +96,21 @@ Master issue and task tracker for building `crapload` across all 5 phases. Updat
 - [x] `#062` Build `/admin` Users/Sessions/RBAC/Impersonation, Live Ops/Metrics, Jobs/Cron, Flags, Mail, Audit, Error Inbox, Webhooks, Billing, and AI consoles (with `ADMIN_ALLOWED_IPS` guard)
 - [x] `#063` Add Phase 4 batteries, billing, AI, and `/admin` integration tests
 
-## Phase 5 — Ops Hardening, CLI, Scaffolder, `starter/`, `site/` App & E2E
-- [ ] `#064` Implement `ops/provision.sh` (Debian 13 / Ubuntu 24.04 hardening: non-root user, SSH/Tailscale-only, UFW + `DOCKER-USER`, fail2ban, unattended-upgrades, sysctl, swap, Docker daemon hardening)
-- [ ] `#065` Implement `make deploy` (`development`/`staging`/`production`, Docker Compose / Swarm / systemd via `.env`, pre-deploy DB snapshot, `/health` gate, rollback)
-- [ ] `#066` Implement encrypted S3/R2 backups (`make backup`, `make restore`, `make backup-verify`, retention pruning, systemd timer)
-- [ ] `#067` Expand `crapload` CLI (`new`, `startapp`, `scaffold <resource>`, `dev`, `up`/`down`/`logs`/`status`, `migrations`/`migrate`/`rollback`, `superuser`, `seed`, `shell`, `generate`, `routes --json`, `schema --json`, `doctor --json`, `logs --json`)
-- [ ] `#068` Implement Seeders, Factories & ephemeral rollback DB test fixtures (`make seed`)
-- [ ] `#069` Build complete `starter/` app template (Docker Compose + Valkey + Postgres + Caddy + `.github/workflows/{ci,deploy}.yml` + upgraded `Makefile` + `AGENTS.md.tmpl`)
-- [ ] `#070` Build official `site/` showcase, docs & installer app in-repo (Home page, copyable `curl ... | sh` install script, live served `/docs`, `/llms.txt`, `/llms-full.txt`, `Accept: text/markdown`, SEO/OG/JSON-LD/sitemap, live demos)
-- [ ] `#071` Update `docs/` (`ARCHITECTURE.md`, `MODULES.md`) to reflect all final shipped modules
-- [ ] `#072` Scaffold a fresh project with `crapload new` + `crapload scaffold` and verify `make check` & `make test`
-- [ ] `#073` Run Playwright headless verification across `site/`, `/admin`, `/dev/showcase`, `/dev/mailbox`, `/api/docs`, auth, LiveView, and mobile viewports (0 console/network errors)
-- [ ] `#074` Final audit of `ROADMAP.md`, `LICENSE`, `THIRD_PARTY_LICENSES.md`, `AGENTS.md` sizes, and clean git status
+## Phase 5 — Ops Hardening, CLI, Scaffolder, `starter/`, `site/` App, Guardrails & Agent DX
+- [x] `#064` Implement `ops/provision.sh` (Debian 13 / Ubuntu 24.04 hardening: non-root user, SSH/Tailscale-only, UFW + `DOCKER-USER`, fail2ban, unattended-upgrades, sysctl, swap, Docker daemon hardening)
+- [x] `#065` Implement `make deploy` (`development`/`staging`/`production`, Docker Compose / Swarm / systemd via `.env`, pre-deploy DB snapshot, `/health` gate, rollback)
+- [x] `#066` Implement encrypted S3/R2 backups (`make backup`, `make restore`, `make backup-verify`, retention pruning, systemd timer)
+- [x] `#067` Expand `crapload` CLI (`new`, `startapp`, `scaffold <resource>`, `dev`, `up`/`down`/`logs`/`status`, `migrations`/`migrate`/`rollback`, `superuser`, `seed`, `shell`, `generate`, `routes --json`, `schema --json`, `doctor --json`, `logs --json`)
+- [x] `#068` Implement Seeders, Factories & ephemeral rollback DB test fixtures (`make seed`)
+- [x] `#069` Build complete `starter/` app template (Docker Compose + Valkey + Postgres + Caddy + `.github/workflows/{ci,deploy}.yml` + upgraded `Makefile` + `AGENTS.md.tmpl`)
+- [x] `#070` Build official `site/` showcase, docs & installer app in-repo (Home page, copyable `curl ... | sh` install script, live served `/docs`, `/llms.txt`, `/llms-full.txt`, `Accept: text/markdown`, SEO/OG/JSON-LD/sitemap, live demos)
+- [x] `#071` Update `docs/` (`ARCHITECTURE.md`, `MODULES.md`) to reflect all final shipped modules
+- [x] `#072` Scaffold a fresh project with `crapload new` + `crapload scaffold` and verify `make check` & `make test`
+- [x] `#073` Run Playwright headless verification across `site/`, `/admin`, `/dev/showcase`, `/dev/mailbox`, `/api/docs`, auth, LiveView, and mobile viewports (0 console/network errors)
+- [x] `#074` Final audit of `ROADMAP.md`, `LICENSE`, `THIRD_PARTY_LICENSES.md`, `AGENTS.md` sizes, and clean git status
+- [x] `#075` Implement automated AST import-boundary & 3-dep budget linter (`crapload.testing.architecture` + wired into `crapload doctor --json`)
+- [x] `#076` Enforce thin-views / explicit `services.py` domain boundary in `crapload scaffold`/`startapp`, `starter/`, and `AGENTS.md.tmpl`
+- [x] `#077` Add Python static type-checking (`make typecheck` / `uvx ty check`) and full-repo `Makefile` checks
+- [x] `#078` Add real PostgreSQL 17 + Valkey 8 CI integration service job with `ephemeral_db_transaction` rollback tests in `starter/.github/workflows/ci.yml`
+- [x] `#079` Add pure-stdlib `crapload mcp` stdio MCP server, `.agents/skills/` workspace skills, and `.agents/plugins/` configs for both repo and `starter/`
+- [x] `#080` Support zero-PyPI direct-from-GitHub onboarding (`uvx --from git+...`, `[tool.uv.sources]`, `ops/install.sh`) and polish flagship `README.md`
