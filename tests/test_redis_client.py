@@ -254,9 +254,7 @@ class _MockRedisServer:
             min_score = -math.inf if raw_min == "-inf" else float(raw_min)
             items = self.zsets.get(key, [])
             kept = [
-                (score, member)
-                for score, member in items
-                if not (min_score <= score <= max_score)
+                (score, member) for score, member in items if not (min_score <= score <= max_score)
             ]
             removed = len(items) - len(kept)
             self.zsets[key] = kept

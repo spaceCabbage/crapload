@@ -67,7 +67,9 @@ class _StrictSecretView(APIView):
 
 
 class _AdminEditView(APIView):
-    permission_classes = (IsAuthenticated & (IsSuperuser | (HasGroup("editors") & HasPermission("items.edit"))),)
+    permission_classes = (
+        IsAuthenticated & (IsSuperuser | (HasGroup("editors") & HasPermission("items.edit"))),
+    )
 
     async def get(self, request):
         return {"access": "granted"}
@@ -313,7 +315,10 @@ async def test_openapi_export_import_and_parse_rate() -> None:
 
     # Streaming CSV / JSONL export + bulk import validation
     helper = _ExportableView()
-    items = [_ItemObj(id=generate_ulid(), name="Alpha", qty=2), _ItemObj(id=generate_ulid(), name="Beta", qty=5)]
+    items = [
+        _ItemObj(id=generate_ulid(), name="Alpha", qty=2),
+        _ItemObj(id=generate_ulid(), name="Beta", qty=5),
+    ]
     csv_resp = helper.export_csv(items, fields=["name", "qty"])
     csv_chunks = [bytes(chunk) async for chunk in csv_resp.body_iterator]  # noqa: RUF100
     assert "name,qty" in b"".join(csv_chunks).decode("utf-8")

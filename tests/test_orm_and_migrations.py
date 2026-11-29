@@ -412,7 +412,9 @@ def test_introspect_models_and_diff_schemas() -> None:
             ColumnSpec(name="weight", pg_type="DOUBLE PRECISION", nullable=True, default=None),
         ],
     )
-    ops_h = diff_schemas(SchemaState({"widget": old_tbl}), SchemaState({"widget": new_tbl_heuristic}))
+    ops_h = diff_schemas(
+        SchemaState({"widget": old_tbl}), SchemaState({"widget": new_tbl_heuristic})
+    )
     assert any(
         isinstance(op, RenameColumn) and op.old_name == "old_title" and op.new_name == "title"
         for op in ops_h
@@ -440,7 +442,9 @@ def test_introspect_models_and_diff_schemas() -> None:
             ColumnSpec(name="notes", pg_type="BOOLEAN", nullable=False, default="FALSE"),
         ],
     )
-    ops_e = diff_schemas(SchemaState({"widget": old_tbl}), SchemaState({"widget": new_tbl_explicit}))
+    ops_e = diff_schemas(
+        SchemaState({"widget": old_tbl}), SchemaState({"widget": new_tbl_explicit})
+    )
     assert any(
         isinstance(op, RenameColumn) and op.old_name == "old_title" and op.new_name == "heading"
         for op in ops_e
@@ -482,7 +486,7 @@ async def test_makemigrations_migrate_rollback_and_status(tmp_path: Path) -> Non
     assert mig2 is not None
     assert mig2.name == "0002_add_body.py"
     mig2_text = mig2.read_text(encoding="utf-8")
-    assert 'ADD COLUMN "body" TEXT NOT NULL DEFAULT \'\';' in mig2_text
+    assert "ADD COLUMN \"body\" TEXT NOT NULL DEFAULT '';" in mig2_text
     assert 'DROP COLUMN IF EXISTS "body";' in mig2_text
 
     db = FakeDB()

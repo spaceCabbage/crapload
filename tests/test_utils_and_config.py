@@ -246,7 +246,9 @@ def test_settings_validate_rules() -> None:
     # Production fails on weak secret_key or localhost domain
     strong_key = "x" * 32
     with pytest.raises(ConfigError, match="SECRET_KEY"):
-        Settings(environment="production", domain="app.example.com", secret_key="changeme").validate()
+        Settings(
+            environment="production", domain="app.example.com", secret_key="changeme"
+        ).validate()
     with pytest.raises(ConfigError, match="DOMAIN"):
         Settings(environment="production", domain="localhost", secret_key=strong_key).validate()
     with pytest.raises(ConfigError, match="DOMAIN"):

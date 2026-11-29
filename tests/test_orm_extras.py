@@ -56,7 +56,7 @@ def test_vector_field_sql_hnsw_and_nearest() -> None:
 
     create_ops = [op for op in ops if isinstance(op, CreateTable)]
     assert len(create_ops) == 1
-    assert 'VECTOR(3)' in create_ops[0].to_sql()
+    assert "VECTOR(3)" in create_ops[0].to_sql()
 
     hnsw_ops = [op for op in ops if isinstance(op, AddIndex) and op.index.method == "hnsw"]
     assert len(hnsw_ops) == 1
@@ -66,14 +66,14 @@ def test_vector_field_sql_hnsw_and_nearest() -> None:
     qs = _VectorDoc.objects.nearest("embedding", [0.1, 0.2, 0.3], metric="cosine", limit=5)
     sql, params = qs.to_sql()
     assert '"deleted_at" IS NULL' in sql
-    assert '<=> %s::vector' in sql
+    assert "<=> %s::vector" in sql
     assert "LIMIT %s" in sql
     assert params == ["[0.1, 0.2, 0.3]", 5]
 
     qs_l2 = _VectorDoc.all_objects.nearest("embedding", [1, 2, 3], metric="l2")
     sql_l2, _ = qs_l2.to_sql()
     assert '"deleted_at" IS NULL' not in sql_l2
-    assert '<-> %s::vector' in sql_l2
+    assert "<-> %s::vector" in sql_l2
 
     with pytest.raises(ValidationError):
         _VectorDoc(title="bad", embedding=[0.1, 0.2]).validate()

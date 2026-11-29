@@ -8,7 +8,7 @@ Master issue and task tracker for building `crapload` across all 5 phases. Updat
 |---|---|---|---|---|
 | Phase 0 | Repo Hygiene, Git Hooks, Licensing, Exact Pins, Dual `AGENTS.md` | 6 | 6 | Complete |
 | Phase 1 | Served-Ready Docs & Core Python Framework (`utils` -> `testing` + OpenAPI/Metrics/ORM Mixins) | 22 | 22 | Complete |
-| Phase 2 | Native WS Bridge, Presence, `@backend` Codegen, `@crapload/client`, Offline Sync, Bun SSR, `LiveView` | 0 | 10 | Planned |
+| Phase 2 | Native WS Bridge, Presence, `@backend` Codegen, `@crapload/client`, Offline Sync, Bun SSR, `LiveView` | 10 | 10 | Complete |
 | Phase 3 | Auth Suite, Passkeys/OAuth2, Workspaces, i18n/RTL, 32+ Mobile UI Kit, PWA/Web Push | 0 | 12 | Planned |
 | Phase 4 | Per-App `/admin` Control Plane, Jobs, Email, Media/S3, Webhooks, Stripe Billing, AI/LLM, Error Inbox | 0 | 13 | Planned |
 | Phase 5 | `ops/` Hardening & Backups, CLI/Scaffold/Docker, `starter/` + CI, `site/` App & E2E | 0 | 11 | Planned |
@@ -56,16 +56,16 @@ Master issue and task tracker for building `crapload` across all 5 phases. Updat
 - [x] `#028` Verify Phase 1 lint, tests, and clean Conventional Commits history
 
 ## Phase 2 — Native Bridge, Presence, Bun Vue SSR & LiveView
-- [ ] `#029` Implement `crapload.ws` pure-ASGI RFC 6455 transport (`wsproto`) with multiplexed channels & auth binding
-- [ ] `#030` Implement `PresenceTracker` over `ChannelHub` + Valkey/Redis for live "who's online/viewing/typing"
-- [ ] `#031` Implement `crapload.wire` RPC dispatcher & TypeScript `@backend` client/type codegen from CBVs
-- [ ] `#032` Implement `crapload.inertia` (`PageView`, SSR HTML shell, `<head>` SEO injection, View Transitions payloads)
-- [ ] `#033` Implement Bun Vue 3 SSR bridge (`vue/server-renderer` worker + fallback hydration)
-- [ ] `#034` Implement `crapload.live` Elixir-style `LiveView` asyncio actors (HTML diff + LiveVue props + token streaming)
-- [ ] `#035` Build zero-dep `@crapload/client` (`useQuery`, `useMutation`, `useInfiniteQuery`, `useSubscription`, `<LiveView>`, `<Link>`, `useHead`, `useAuth`, `useFlag`, `useEntitlements`, `usePresence`)
-- [ ] `#036` Build Offline-First IndexedDB mutation queue + `Idempotency-Key` auto-replay + `useNetwork()`, `useHaptics()`, `useShare()`, `useWakeLock()`, `useKeyboardInset()`, `useI18n()`
-- [ ] `#037` Wire Valkey/Postgres `LISTEN/NOTIFY` live cache invalidation across WebSocket subscriptions
-- [ ] `#038` Add Phase 2 WebSocket, Presence, SSR, `@crapload/client`, and LiveView test suite
+- [x] `#029` Implement `crapload.ws` pure-ASGI RFC 6455 transport (`wsproto`) with multiplexed channels & auth binding
+- [x] `#030` Implement `PresenceTracker` over `ChannelHub` + Valkey/Redis for live "who's online/viewing/typing"
+- [x] `#031` Implement `crapload.wire` RPC dispatcher & TypeScript `@backend` client/type codegen from CBVs
+- [x] `#032` Implement `crapload.inertia` (`PageView`, SSR HTML shell, `<head>` SEO injection, View Transitions payloads)
+- [x] `#033` Implement Bun Vue 3 SSR bridge (`vue/server-renderer` worker + fallback hydration)
+- [x] `#034` Implement `crapload.live` Elixir-style `LiveView` asyncio actors (HTML diff + LiveVue props + token streaming)
+- [x] `#035` Build zero-dep `@crapload/client` (`useQuery`, `useMutation`, `useInfiniteQuery`, `useSubscription`, `<LiveView>`, `<Link>`, `useHead`, `useAuth`, `useFlag`, `useEntitlements`, `usePresence`)
+- [x] `#036` Build Offline-First IndexedDB mutation queue + `Idempotency-Key` auto-replay + `useNetwork()`, `useHaptics()`, `useShare()`, `useWakeLock()`, `useKeyboardInset()`, `useI18n()`
+- [x] `#037` Wire Valkey/Postgres `LISTEN/NOTIFY` live cache invalidation across WebSocket subscriptions
+- [x] `#038` Add Phase 2 WebSocket, Presence, SSR, `@crapload/client`, and LiveView test suite
 
 ## Phase 3 — Auth Suite, Security, Workspaces, i18n/RTL & Mobile UI Kit
 - [ ] `#039` Implement Valkey-cached Postgres cookie sessions (`HttpOnly`/`Secure`/`SameSite`) + Personal API Tokens (Bearer)
