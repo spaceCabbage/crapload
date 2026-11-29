@@ -7,7 +7,7 @@ Master issue and task tracker for building `crapload` across all 5 phases. Updat
 | Phase | Scope | Completed | Total | Status |
 |---|---|---|---|---|
 | Phase 0 | Repo Hygiene, Git Hooks, Licensing, Exact Pins, Dual `AGENTS.md` | 6 | 6 | Complete |
-| Phase 1 | Served-Ready Docs & Core Python Framework (`utils` -> `testing`) | 10 | 20 | In Progress |
+| Phase 1 | Served-Ready Docs & Core Python Framework (`utils` -> `testing`) | 14 | 20 | In Progress |
 | Phase 2 | Native WS Bridge, `@backend` Codegen, `@crapload/client`, Bun Vue SSR, `LiveView` | 0 | 8 | Planned |
 | Phase 3 | Auth Suite, Passkeys/OAuth2, Workspaces, 30+ Mobile UI Kit, PWA/Web Push | 0 | 10 | Planned |
 | Phase 4 | Per-App `/admin` Control Plane, `SKIP LOCKED` Jobs/Cron, Email, Media/S3, Audit | 0 | 9 | Planned |
@@ -40,10 +40,10 @@ Master issue and task tracker for building `crapload` across all 5 phases. Updat
 - [x] `#016` Implement `crapload.signals` & `crapload.modules` (sync/async `Signal[T]`, built-in lifecycle/auth signals, `ModuleRegistry`)
 
 ### Slice B: Data Layer (`db`, `redis`, `orm`, `migrate`)
-- [ ] `#017` Implement `crapload.db` (`DatabasePool` asyncio pool over `psycopg.AsyncConnection`, savepoints, `LISTEN/NOTIFY`, DDL dialect)
-- [ ] `#018` Implement `crapload.redis` (pure-Python async RESP2/RESP3 client for Valkey/Redis + sliding-window `rate_limit`)
-- [ ] `#019` Implement `crapload.orm` (`BaseModel`, typed `Field`/`ForeignKey`/`ManyToMany`/`JSONField`/`SearchVectorField`, immutable `QuerySet[T]`, `Q`, FTS `search`, `paginate`)
-- [ ] `#020` Implement `crapload.migrate` (Schema AST, snapshot differ, reversible `UP_SQL`/`DOWN_SQL`, `makemigrations`/`migrate`/`rollback`)
+- [x] `#017` Implement `crapload.db` (`DatabasePool` asyncio pool over `psycopg.AsyncConnection`, savepoints, `LISTEN/NOTIFY`, DDL dialect)
+- [x] `#018` Implement `crapload.redis` (pure-Python async RESP2/RESP3 client for Valkey/Redis + sliding-window `rate_limit`)
+- [x] `#019` Implement `crapload.orm` (`BaseModel`, typed `Field`/`ForeignKey`/`ManyToMany`/`JSONField`/`SearchVectorField`, immutable `QuerySet[T]`, `Q`, FTS `search`, `paginate`)
+- [x] `#020` Implement `crapload.migrate` (Schema AST, snapshot differ, reversible `UP_SQL`/`DOWN_SQL`, `makemigrations`/`migrate`/`rollback`)
 
 ### Slice C: Web, CBVs, RBAC & Testing (`http`, `cbv`, `rbac`, `testing`)
 - [ ] `#021` Implement `crapload.http` (`Request`, `Response` hierarchy, `HTTPException`, explicit `Router`, security/CSRF/logging/hosts middleware, `CraploadApp`, `/api/ping`, `/api/health`)
