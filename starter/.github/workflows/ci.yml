@@ -1,0 +1,101 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check AGENTS.md byte budget
+        run: test "$(wc -c < AGENTS.md)" -lt 24000
+
+      - name: Set up Python 3.13 & uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install Python dependencies
+        run: uv sync --frozen
+
+      - name: Ruff format, lint & static typecheck
+        run: |
+          uv run ruff format --check server
+          uv run ruff check server
+          uvx ty check server
+
+      - name: Crapload Doctor & import-boundary audit
+        run: uv run crapload doctor --json
+
+      - name: Run unit tests
+        run: uv run pytest -v -m "not integration"
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Frontend format, typecheck, and build
+        working-directory: client
+        run: |
+          bun install --frozen-lockfile || bun install
+          bun run format:check
+          bun run typecheck
+          bun run build
+
+  integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_DB: crapload_test
+          POSTGRES_USER: crapload
+          POSTGRES_PASSWORD: crapload_test_password
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd="pg_isready -U crapload -d crapload_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+      valkey:
+        image: valkey/valkey:8.0-alpine
+        ports:
+          - 127.0.0.1:6379:6379
+        options: >-
+          --health-cmd="valkey-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      ENVIRONMENT: development
+      POSTGRES_HOST: 127.0.0.1
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: crapload_test
+      POSTGRES_USER: crapload
+      POSTGRES_PASSWORD: crapload_test_password
+      REDIS_HOST: 127.0.0.1
+      REDIS_PORT: "6379"
+      SECRET_KEY: ci-integration-secret-key-at-least-32-chars
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.13 & uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install Python dependencies
+        run: uv sync --frozen
+
+      - name: Run migrations & real Postgres/Valkey integration tests
+        run: |
+          uv run crapload migrate
+          uv run pytest -v -m integration

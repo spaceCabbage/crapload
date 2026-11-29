@@ -1,0 +1,32 @@
+services:
+  server:
+    environment:
+      ENVIRONMENT: development
+      DEBUG: "true"
+    command: >
+      uv run uvicorn server.app:app
+      --host 0.0.0.0
+      --port ${SERVER_PORT:-8000}
+      --reload
+    volumes:
+      - ./server:/app/server
+      - ./data:/app/data
+
+  client:
+    image: oven/bun:1.2-alpine
+    restart: unless-stopped
+    user: "1000:1000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    working_dir: /app/client
+    environment:
+      CLIENT_PORT: ${CLIENT_PORT:-5173}
+    command: ["bun", "run", "dev", "--", "--host", "0.0.0.0", "--port", "${CLIENT_PORT:-5173}"]
+    ports:
+      - "${BIND_IP:-127.0.0.1}:${CLIENT_PORT:-5173}:${CLIENT_PORT:-5173}"
+    volumes:
+      - ./client:/app/client
+    networks:
+      - internal
