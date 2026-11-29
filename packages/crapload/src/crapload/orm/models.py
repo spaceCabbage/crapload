@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import contextlib
 import copy
 import datetime
 import decimal
-import json
 import re
 import sys
 import uuid
@@ -120,6 +118,10 @@ class ModelOptions:
         self.abstract = abstract
 
 
+class ConcurrencyError(Exception):
+    """Raised when an optimistic-locking version check fails during update."""
+
+
 class _ManagerDescriptor:
     """Descriptor returning a fresh QuerySet bound to the Model class."""
 
@@ -127,6 +129,15 @@ class _ManagerDescriptor:
         if instance is not None:
             raise AttributeError("Model.objects is not accessible via model instances")
         return QuerySet(owner)
+
+
+class _SoftDeleteManagerDescriptor(_ManagerDescriptor):
+    """Descriptor returning a QuerySet automatically excluding soft-deleted rows."""
+
+    def __get__(self, instance: Model | None, owner: type[Model]) -> QuerySet[Any]:
+        if instance is not None:
+            raise AttributeError("Model.objects is not accessible via model instances")
+        return QuerySet(owner, soft_delete_mode="active")
 
 
 class ModelMeta(type):
@@ -176,8 +187,18 @@ class ModelMeta(type):
             elif isinstance(attr_val, ManyToMany):
                 collected_m2m[attr_name] = attr_val
 
-        if "objects" not in namespace and not any(hasattr(b, "objects") for b in bases):
-            namespace["objects"] = _ManagerDescriptor()
+        if "objects" not in namespace:
+            if not any(hasattr(b, "objects") for b in bases):
+                namespace["objects"] = _ManagerDescriptor()
+            elif any(
+                isinstance(getattr(mro_cls, "objects", None), _SoftDeleteManagerDescriptor)
+                for b in bases
+                for mro_cls in b.__mro__
+            ) and not any(
+                isinstance(getattr(mro_cls, "objects", None), _SoftDeleteManagerDescriptor)
+                for mro_cls in bases[0].__mro__
+            ):
+                namespace["objects"] = _SoftDeleteManagerDescriptor()
 
         cls = super().__new__(mcs, name, bases, namespace)
         model_cls = cast("type[Model]", cls)
@@ -262,11 +283,7 @@ class Model(metaclass=ModelMeta):
     def _apply_row(self, row: dict[str, Any]) -> None:
         for field in self._meta.fields.values():
             if field.column_name in row:
-                val = row[field.column_name]
-                if field.pg_type().upper() == "JSONB" and isinstance(val, str):
-                    with contextlib.suppress(json.JSONDecodeError):
-                        val = json.loads(val)
-                self._data[field.column_name] = val
+                self._data[field.column_name] = field.from_db(row[field.column_name])
 
     @property
     def pk(self) -> Any:
@@ -347,6 +364,8 @@ class Model(metaclass=ModelMeta):
 
         tbl_ident = quote_ident(self._meta.table_name)
         fields = list(self._meta.fields.values())
+        is_versioned = isinstance(self, VersionedModel)
+        expected_version = self._data.get("version") if is_versioned else None
 
         if created:
             col_idents = [quote_ident(f.column_name) for f in fields]
@@ -354,12 +373,9 @@ class Model(metaclass=ModelMeta):
             params: list[Any] = []
             for field in fields:
                 val = self._data.get(field.column_name)
-                if field.pg_type().upper() == "JSONB" and val is not None:
-                    placeholders.append("%s::jsonb")
-                    params.append(val if isinstance(val, str) else json.dumps(val))
-                else:
-                    placeholders.append("%s")
-                    params.append(val)
+                ph, param = field.sql_param(val)
+                placeholders.append(ph)
+                params.append(param)
             sql = (
                 f"INSERT INTO {tbl_ident} ({', '.join(col_idents)}) "
                 f"VALUES ({', '.join(placeholders)}) RETURNING *"
@@ -379,22 +395,31 @@ class Model(metaclass=ModelMeta):
             for field in fields:
                 if field.primary_key:
                     continue
-                val = self._data.get(field.column_name)
                 col_ident = quote_ident(field.column_name)
-                if field.pg_type().upper() == "JSONB" and val is not None:
-                    set_parts.append(f"{col_ident} = %s::jsonb")
-                    params.append(val if isinstance(val, str) else json.dumps(val))
-                else:
-                    set_parts.append(f"{col_ident} = %s")
-                    params.append(val)
+                if is_versioned and field.column_name == "version":
+                    set_parts.append(f"{col_ident} = {col_ident} + 1")
+                    continue
+                val = self._data.get(field.column_name)
+                ph, param = field.sql_param(val)
+                set_parts.append(f"{col_ident} = {ph}")
+                params.append(param)
 
             if set_parts:
+                where_parts = [f"{quote_ident(pk_field.column_name)} = %s"]
                 params.append(pk_val)
+                if is_versioned:
+                    where_parts.append(f"{quote_ident('version')} = %s")
+                    params.append(expected_version)
                 sql = (
                     f"UPDATE {tbl_ident} SET {', '.join(set_parts)} "
-                    f"WHERE {quote_ident(pk_field.column_name)} = %s RETURNING *"
+                    f"WHERE {' AND '.join(where_parts)} RETURNING *"
                 )
                 row = await pool.fetchone(sql, params)
+                if is_versioned and row is None:
+                    raise ConcurrencyError(
+                        f"{self.__class__.__name__} pk={pk_val!r} "
+                        f"(version={expected_version}) was modified concurrently"
+                    )
             else:
                 row = await pool.fetchone(
                     f"SELECT * FROM {tbl_ident} WHERE {quote_ident(pk_field.column_name)} = %s",
@@ -403,6 +428,10 @@ class Model(metaclass=ModelMeta):
 
         if row is not None:
             self._apply_row(row)
+        if not created and is_versioned:
+            expected = expected_version if isinstance(expected_version, int) else 0
+            if row is None or "version" not in row or row["version"] == expected:
+                self._data["version"] = expected + 1
         self._saved = True
 
         await self.after_save()
@@ -486,10 +515,47 @@ class BaseModel(Model):
     )
 
 
+class SoftDeleteModel(BaseModel):
+    """Abstract base model adding soft-delete timestamp and active-row default filtering."""
+
+    abstract = True
+
+    deleted_at: datetime.datetime | None = Field(
+        nullable=True,
+        default=None,
+        index=True,
+        python_type=datetime.datetime,
+    )
+
+    objects = cast("QuerySet[Self]", _SoftDeleteManagerDescriptor())
+    all_objects = cast("QuerySet[Self]", _ManagerDescriptor())
+
+    async def soft_delete(self, db: DatabasePool | None = None) -> Self:
+        """Mark this row as soft-deleted with the current UTC timestamp."""
+        self.deleted_at = utc_now()
+        return await self.save(db=db, force_update=True)
+
+    async def restore(self, db: DatabasePool | None = None) -> Self:
+        """Clear deleted_at and persist the restored row."""
+        self.deleted_at = None
+        return await self.save(db=db, force_update=True)
+
+
+class VersionedModel(BaseModel):
+    """Abstract base model with optimistic concurrency control via an integer version column."""
+
+    abstract = True
+
+    version: int = Field(default=1, python_type=int)
+
+
 __all__ = [
     "BaseModel",
+    "ConcurrencyError",
     "Model",
     "ModelMeta",
     "ModelOptions",
     "ModelRegistry",
+    "SoftDeleteModel",
+    "VersionedModel",
 ]

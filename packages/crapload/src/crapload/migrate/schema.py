@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from crapload.orm.fields import Field, ForeignKey, SearchVectorField
+from crapload.orm.fields import Field, ForeignKey, SearchVectorField, VectorField
 from crapload.orm.models import ModelRegistry
 
 if TYPE_CHECKING:
@@ -71,14 +71,18 @@ class IndexSpec:
     columns: list[str]
     unique: bool = False
     method: str = "btree"
+    opclass: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
             "name": self.name,
             "columns": list(self.columns),
             "unique": self.unique,
             "method": self.method,
         }
+        if self.opclass is not None:
+            data["opclass"] = self.opclass
+        return data
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> IndexSpec:
@@ -87,6 +91,7 @@ class IndexSpec:
             columns=list(data["columns"]),
             unique=bool(data.get("unique", False)),
             method=str(data.get("method", "btree")),
+            opclass=data.get("opclass"),
         )
 
 
@@ -229,14 +234,15 @@ def introspect_models(models: Sequence[type[Model]] | None = None) -> SchemaStat
                 )
 
             if model_field.index and not model_field.primary_key and not model_field.unique:
-                method = (
-                    "gin"
-                    if (
-                        isinstance(model_field, SearchVectorField)
-                        or pg_type.upper() == "TSVECTOR"
-                    )
-                    else model_field.index_method
-                )
+                opclass: str | None = None
+                if isinstance(model_field, SearchVectorField) or pg_type.upper() == "TSVECTOR":
+                    method = "gin"
+                elif isinstance(model_field, VectorField):
+                    method = model_field.index_method
+                    if method.lower() == "hnsw":
+                        opclass = model_field.opclass
+                else:
+                    method = model_field.index_method
                 idx_name = f"idx_{table_name}_{model_field.column_name}"
                 if idx_name not in seen_idx_names:
                     seen_idx_names.add(idx_name)
@@ -246,6 +252,7 @@ def introspect_models(models: Sequence[type[Model]] | None = None) -> SchemaStat
                             columns=[model_field.column_name],
                             unique=False,
                             method=method,
+                            opclass=opclass,
                         )
                     )
 
@@ -256,6 +263,7 @@ def introspect_models(models: Sequence[type[Model]] | None = None) -> SchemaStat
                     columns=[_resolve_column_name(model, c) for c in raw_idx.columns],
                     unique=raw_idx.unique,
                     method=raw_idx.method,
+                    opclass=raw_idx.opclass,
                 )
             elif isinstance(raw_idx, dict):
                 cols = [_resolve_column_name(model, c) for c in raw_idx["columns"]]
@@ -265,6 +273,7 @@ def introspect_models(models: Sequence[type[Model]] | None = None) -> SchemaStat
                     columns=cols,
                     unique=bool(raw_idx.get("unique", False)),
                     method=str(raw_idx.get("method", "btree")),
+                    opclass=raw_idx.get("opclass"),
                 )
             elif isinstance(raw_idx, (tuple, list)):
                 cols = [_resolve_column_name(model, str(c)) for c in raw_idx]

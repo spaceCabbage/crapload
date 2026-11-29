@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import datetime
+import json
+import math
 import re
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any
 
-from crapload.db.dialect import python_type_to_pg
+from crapload.db.dialect import VECTOR_INDEX_OPCLASSES, format_vector, python_type_to_pg
 
 if TYPE_CHECKING:
     from crapload.orm.models import Model
@@ -123,6 +126,31 @@ class Field:
             max_length=self.max_length,
             db_type=self.db_type,
         )
+
+    def sql_param(self, value: Any) -> tuple[str, Any]:
+        """Return ``(placeholder_sql, param_value)`` for parameterized SQL writes/filters."""
+        if value is None:
+            return "%s", None
+        pg = self.pg_type().upper()
+        if pg == "JSONB":
+            return "%s::jsonb", value if isinstance(value, str) else json.dumps(value)
+        if pg.startswith("VECTOR"):
+            return "%s::vector", value if isinstance(value, str) else format_vector(value)
+        return "%s", value
+
+    def from_db(self, value: Any) -> Any:
+        """Decode a raw database column value into its Python representation."""
+        if isinstance(value, str):
+            pg = self.pg_type().upper()
+            if pg == "JSONB":
+                with contextlib.suppress(json.JSONDecodeError):
+                    return json.loads(value)
+            elif pg.startswith("VECTOR"):
+                with contextlib.suppress(json.JSONDecodeError, TypeError, ValueError):
+                    parsed = json.loads(value)
+                    if isinstance(parsed, list):
+                        return [float(x) for x in parsed]
+        return value
 
     def _valid_choice_values(self) -> set[Any]:
         if not self.choices:
@@ -356,6 +384,66 @@ class SearchVectorField(Field):
         super().__init__(**kwargs)
 
 
+class VectorField(Field):
+    """PostgreSQL pgvector column (``VECTOR(N)``) with optional HNSW index."""
+
+    def __init__(
+        self,
+        dimensions: int = 1536,
+        *,
+        hnsw: bool = True,
+        distance: str = "cosine",
+        **kwargs: Any,
+    ) -> None:
+        if isinstance(dimensions, bool) or not isinstance(dimensions, int) or dimensions <= 0:
+            raise ValueError("VectorField dimensions must be a positive integer")
+        norm_distance = distance.lower()
+        opclass = VECTOR_INDEX_OPCLASSES.get(norm_distance)
+        if opclass is None:
+            raise ValueError(
+                f"Unsupported vector distance metric {distance!r}; expected one of: cosine, l2, ip"
+            )
+
+        self.dimensions = dimensions
+        self.hnsw = hnsw
+        self.distance = norm_distance
+        self.opclass = opclass
+
+        kwargs.setdefault("db_type", f"VECTOR({dimensions})")
+        kwargs.setdefault("python_type", list)
+        if hnsw:
+            kwargs.setdefault("index", True)
+            kwargs.setdefault("index_method", "hnsw")
+        super().__init__(**kwargs)
+
+    def validate_value(self, value: Any, field_name: str | None = None) -> None:
+        super().validate_value(value, field_name=field_name)
+        if value is None:
+            return
+        label = field_name or self.name or self.column_name
+        seq: Any = value
+        if isinstance(value, str):
+            try:
+                seq = json.loads(value)
+            except json.JSONDecodeError as exc:
+                raise ValidationError(
+                    {label: [f"{label} must be a vector of {self.dimensions} floats"]}
+                ) from exc
+        if isinstance(seq, (str, bytes, bytearray)) or not isinstance(seq, (list, tuple)):
+            raise ValidationError(
+                {label: [f"{label} must be a sequence of {self.dimensions} floats"]}
+            )
+        if len(seq) != self.dimensions:
+            raise ValidationError(
+                {label: [f"{label} must have {self.dimensions} dimensions, got {len(seq)}"]}
+            )
+        for item in seq:
+            if isinstance(item, bool) or not isinstance(item, (int, float)):
+                raise ValidationError({label: [f"{label} elements must be numbers"]})
+            if not math.isfinite(float(item)):
+                raise ValidationError({label: [f"{label} elements must be finite numbers"]})
+
+
 def utc_now() -> datetime.datetime:
     return datetime.datetime.now(datetime.UTC)
 
@@ -369,5 +457,6 @@ __all__ = [
     "ManyToMany",
     "SearchVectorField",
     "ValidationError",
+    "VectorField",
     "utc_now",
 ]

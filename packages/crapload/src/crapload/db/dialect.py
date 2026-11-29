@@ -4,13 +4,45 @@ from __future__ import annotations
 
 import datetime
 import decimal
+import json
+import math
 import re
 import types
 import typing
 import uuid
+from collections.abc import Sequence
 from typing import Any
 
 _SAFE_IDENT_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_"]*$')
+
+VECTOR_DISTANCE_OPS: dict[str, str] = {
+    "cosine": "<=>",
+    "l2": "<->",
+    "ip": "<#>",
+}
+
+VECTOR_INDEX_OPCLASSES: dict[str, str] = {
+    "cosine": "vector_cosine_ops",
+    "l2": "vector_l2_ops",
+    "ip": "vector_ip_ops",
+}
+
+
+def format_vector(value: Sequence[float]) -> str:
+    """Validate and serialize a float sequence as a pgvector JSON literal."""
+    if isinstance(value, (str, bytes, bytearray)) or not isinstance(value, Sequence):
+        raise TypeError(f"Expected a sequence of floats for vector, got {type(value).__name__}")
+    if len(value) == 0:
+        raise ValueError("Vector embedding cannot be empty")
+    floats: list[float] = []
+    for item in value:
+        if isinstance(item, bool) or not isinstance(item, (int, float)):
+            raise TypeError(f"Vector elements must be numbers, got {type(item).__name__}")
+        fval = float(item)
+        if not math.isfinite(fval):
+            raise ValueError("Vector elements must be finite numbers")
+        floats.append(fval)
+    return json.dumps(floats, allow_nan=False)
 
 
 def quote_ident(name: str) -> str:
@@ -91,4 +123,10 @@ def python_type_to_pg(
     return f"VARCHAR({max_length})" if max_length is not None else "TEXT"
 
 
-__all__ = ["python_type_to_pg", "quote_ident"]
+__all__ = [
+    "VECTOR_DISTANCE_OPS",
+    "VECTOR_INDEX_OPCLASSES",
+    "format_vector",
+    "python_type_to_pg",
+    "quote_ident",
+]

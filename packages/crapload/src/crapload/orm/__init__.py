@@ -8,13 +8,17 @@ from crapload.orm.fields import (
     ManyToMany,
     SearchVectorField,
     ValidationError,
+    VectorField,
 )
 from crapload.orm.models import (
     BaseModel,
+    ConcurrencyError,
     Model,
     ModelMeta,
     ModelOptions,
     ModelRegistry,
+    SoftDeleteModel,
+    VersionedModel,
 )
 from crapload.orm.queryset import (
     DoesNotExist,
@@ -28,6 +32,7 @@ from crapload.orm.queryset import (
 
 __all__ = [
     "BaseModel",
+    "ConcurrencyError",
     "DoesNotExist",
     "EmailField",
     "Field",
@@ -43,7 +48,10 @@ __all__ = [
     "Q",
     "QuerySet",
     "SearchVectorField",
+    "SoftDeleteModel",
     "ValidationError",
+    "VectorField",
+    "VersionedModel",
     "get_default_db",
     "set_default_db",
 ]

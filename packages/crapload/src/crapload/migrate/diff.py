@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from crapload.db.dialect import quote_ident
@@ -12,6 +13,8 @@ from crapload.migrate.schema import (
     SchemaState,
     TableSpec,
 )
+
+_SAFE_SQL_TOKEN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 def _column_ddl(col: ColumnSpec) -> str:
@@ -175,15 +178,23 @@ class RenameColumn:
 
 @dataclass(slots=True)
 class AddIndex:
-    """Create a B-tree or GIN/GiST index on a table."""
+    """Create a B-tree, GIN/GiST, or pgvector HNSW index on a table."""
 
     table_name: str
     index: IndexSpec
 
     def to_sql(self) -> str:
         unique_kw = "UNIQUE " if self.index.unique else ""
-        cols = ", ".join(quote_ident(c) for c in self.index.columns)
+        opclass = self.index.opclass
+        if opclass is not None:
+            if not _SAFE_SQL_TOKEN_RE.match(opclass):
+                raise ValueError(f"Unsafe index operator class: {opclass!r}")
+            cols = ", ".join(f"{quote_ident(c)} {opclass}" for c in self.index.columns)
+        else:
+            cols = ", ".join(quote_ident(c) for c in self.index.columns)
         method = self.index.method.lower()
+        if not _SAFE_SQL_TOKEN_RE.match(method):
+            raise ValueError(f"Unsafe index method: {self.index.method!r}")
         using_clause = f" USING {method}" if method != "btree" else ""
         return (
             f"CREATE {unique_kw}INDEX IF NOT EXISTS {quote_ident(self.index.name)} "

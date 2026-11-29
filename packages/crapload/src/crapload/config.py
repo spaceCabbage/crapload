@@ -194,6 +194,8 @@ class Settings:
     session_ttl_seconds: int = 60 * 60 * 24 * 7
 
     throttle_rates: dict[str, str] = field(default_factory=lambda: dict(_DEFAULT_THROTTLE_RATES))
+    openapi_enabled: bool = False
+    metrics_token: str = ""
 
     resend_api_key: str = ""
     default_from_email: str = "noreply@localhost"
@@ -356,6 +358,8 @@ class Settings:
             auth_allow_password_reset=get_bool("AUTH_ALLOW_PASSWORD_RESET", False),
             session_ttl_seconds=get_int("SESSION_TTL_SECONDS", 60 * 60 * 24 * 7),
             throttle_rates=_parse_throttle_rates(merged),
+            openapi_enabled=get_bool("OPENAPI_ENABLED", False),
+            metrics_token=get_str("METRICS_TOKEN", ""),
             resend_api_key=get_str("RESEND_API_KEY", ""),
             default_from_email=get_str("DEFAULT_FROM_EMAIL", "noreply@localhost"),
             s3_endpoint=get_str("S3_ENDPOINT", ""),

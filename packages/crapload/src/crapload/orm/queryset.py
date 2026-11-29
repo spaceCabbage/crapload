@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import contextlib
-import json
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from crapload.db.dialect import quote_ident
+from crapload.db.dialect import VECTOR_DISTANCE_OPS, format_vector, quote_ident
 from crapload.orm.fields import Field, ForeignKey, SearchVectorField, ValidationError, utc_now
 
 if TYPE_CHECKING:
@@ -161,6 +159,8 @@ class QuerySet[T: "Model"]:
         only: tuple[str, ...] = (),
         select_related: tuple[str, ...] = (),
         search_clause: tuple[str, str] | None = None,
+        nearest_clause: tuple[str, str, str] | None = None,
+        soft_delete_mode: str = "all",
     ) -> None:
         self._model = model
         self._where = where
@@ -170,6 +170,8 @@ class QuerySet[T: "Model"]:
         self._only = only
         self._select_related = select_related
         self._search_clause = search_clause
+        self._nearest_clause = nearest_clause
+        self._soft_delete_mode = soft_delete_mode
 
     def _clone(
         self,
@@ -181,6 +183,8 @@ class QuerySet[T: "Model"]:
         only: tuple[str, ...] | None = None,
         select_related: tuple[str, ...] | None = None,
         search_clause: tuple[str, str] | None = None,
+        nearest_clause: tuple[str, str, str] | None = None,
+        soft_delete_mode: str | None = None,
     ) -> QuerySet[T]:
         return QuerySet(
             self._model,
@@ -191,6 +195,10 @@ class QuerySet[T: "Model"]:
             only=self._only if only is None else only,
             select_related=self._select_related if select_related is None else select_related,
             search_clause=self._search_clause if search_clause is None else search_clause,
+            nearest_clause=self._nearest_clause if nearest_clause is None else nearest_clause,
+            soft_delete_mode=(
+                self._soft_delete_mode if soft_delete_mode is None else soft_delete_mode
+            ),
         )
 
     def _combine_where(self, added: Q) -> Q:
@@ -265,6 +273,43 @@ class QuerySet[T: "Model"]:
                 )
             col_name = search_field.column_name
         return self._clone(search_clause=(col_name, query))
+
+    def nearest(
+        self,
+        field: str,
+        embedding: list[float] | tuple[float, ...],
+        *,
+        metric: str = "cosine",
+        limit: int | None = None,
+    ) -> QuerySet[T]:
+        """Order results by pgvector distance (<=> cosine, <-> l2, <#> ip) and optionally limit."""
+        resolved = _resolve_field_by_name(self._model, field)
+        if resolved is None:
+            raise ValueError(f"Unknown vector field {field!r} on {self._model.__name__}")
+        op = VECTOR_DISTANCE_OPS.get(metric.lower())
+        if op is None:
+            raise ValueError(
+                f"Unsupported vector distance metric {metric!r}; expected one of: cosine, l2, ip"
+            )
+        if limit is not None and limit < 0:
+            raise ValueError("limit must be >= 0")
+        vector_literal = format_vector(embedding)
+        return self._clone(
+            nearest_clause=(resolved.column_name, op, vector_literal),
+            limit=limit,
+        )
+
+    def with_deleted(self) -> QuerySet[T]:
+        """Return a QuerySet that includes soft-deleted rows."""
+        if _resolve_field_by_name(self._model, "deleted_at") is None:
+            raise ValueError(f"{self._model.__name__} does not have a 'deleted_at' field")
+        return self._clone(soft_delete_mode="all")
+
+    def only_deleted(self) -> QuerySet[T]:
+        """Return a QuerySet restricted to soft-deleted rows."""
+        if _resolve_field_by_name(self._model, "deleted_at") is None:
+            raise ValueError(f"{self._model.__name__} does not have a 'deleted_at' field")
+        return self._clone(soft_delete_mode="only")
 
     def _ensure_join(
         self,
@@ -341,7 +386,8 @@ class QuerySet[T: "Model"]:
             val = _unwrap_fk_value(field, value)
             if val is None:
                 return f"{col_sql} IS NULL", []
-            return f"{col_sql} = %s", [val]
+            ph, param = field.sql_param(val)
+            return f"{col_sql} = {ph}", [param]
 
         if lookup == "iexact":
             return f"LOWER({col_sql}) = LOWER(%s)", [str(value)]
@@ -426,6 +472,14 @@ class QuerySet[T: "Model"]:
         where_parts: list[str] = []
         params: list[Any] = []
 
+        if self._soft_delete_mode in {"active", "only"}:
+            del_field = _resolve_field_by_name(self._model, "deleted_at")
+            if del_field is not None:
+                tbl = quote_ident(self._model._meta.table_name)
+                col = quote_ident(del_field.column_name)
+                op = "IS NULL" if self._soft_delete_mode == "active" else "IS NOT NULL"
+                where_parts.append(f"{tbl}.{col} {op}")
+
         if self._where is not None and not self._where.is_empty():
             w_sql, w_params = self._compile_q(self._where, joins)
             if w_sql:
@@ -505,6 +559,11 @@ class QuerySet[T: "Model"]:
             )
             params.append(query)
 
+        if self._nearest_clause is not None:
+            col_name, op, vector_literal = self._nearest_clause
+            order_parts.append(f"{tbl_ident}.{quote_ident(col_name)} {op} %s::vector")
+            params.append(vector_literal)
+
         for spec in self._order_by:
             direction = "DESC" if spec.startswith("-") else "ASC"
             name = spec[1:] if spec.startswith("-") else spec
@@ -530,11 +589,7 @@ class QuerySet[T: "Model"]:
         base_data: dict[str, Any] = {}
         for field in self._model._meta.fields.values():
             if field.column_name in row:
-                val = row[field.column_name]
-                if field.pg_type().upper() == "JSONB" and isinstance(val, str):
-                    with contextlib.suppress(json.JSONDecodeError):
-                        val = json.loads(val)
-                base_data[field.column_name] = val
+                base_data[field.column_name] = field.from_db(row[field.column_name])
 
         obj = self._model._from_row(base_data)
 
@@ -660,12 +715,9 @@ class QuerySet[T: "Model"]:
             ph: list[str] = []
             for field in fields:
                 val = obj._data.get(field.column_name)
-                if field.pg_type().upper() == "JSONB" and val is not None:
-                    ph.append("%s::jsonb")
-                    params.append(val if isinstance(val, str) else json.dumps(val))
-                else:
-                    ph.append("%s")
-                    params.append(val)
+                placeholder, param = field.sql_param(val)
+                ph.append(placeholder)
+                params.append(param)
             row_placeholders.append(f"({', '.join(ph)})")
 
         tbl_ident = quote_ident(self._model._meta.table_name)
@@ -698,12 +750,9 @@ class QuerySet[T: "Model"]:
                 raise ValueError(f"Unknown field {key!r} on {self._model.__name__}")
             val = _unwrap_fk_value(field, raw_val)
             col_ident = quote_ident(field.column_name)
-            if field.pg_type().upper() == "JSONB" and val is not None:
-                set_clauses.append(f"{col_ident} = %s::jsonb")
-                set_params.append(val if isinstance(val, str) else json.dumps(val))
-            else:
-                set_clauses.append(f"{col_ident} = %s")
-                set_params.append(val)
+            ph, param = field.sql_param(val)
+            set_clauses.append(f"{col_ident} = {ph}")
+            set_params.append(param)
 
         joins, where_sql, where_params = self._build_from_and_where()
         tbl_ident = quote_ident(self._model._meta.table_name)
