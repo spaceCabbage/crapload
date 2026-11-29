@@ -227,11 +227,38 @@ class Settings:
 
     resend_api_key: str = ""
     default_from_email: str = "noreply@localhost"
+    email_backend: str = "auto"
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_use_tls: bool = True
 
+    media_backend: str = "auto"
     s3_endpoint: str = ""
     s3_bucket: str = ""
     s3_access_key: str = ""
     s3_secret_key: str = ""
+    s3_region: str = "us-east-1"
+
+    stripe_api_key: str = ""
+    stripe_webhook_secret: str = ""
+    stripe_success_path: str = "/api/billing/success"
+    stripe_cancel_path: str = "/billing/cancel"
+
+    ai_provider: str = "openai"
+    openai_api_key: str = ""
+    anthropic_api_key: str = ""
+    gemini_api_key: str = ""
+    ollama_base_url: str = "http://127.0.0.1:11434"
+
+    alert_webhook_url: str = ""
+    alert_slack_webhook_url: str = ""
+    alert_discord_webhook_url: str = ""
+    alert_telegram_bot_token: str = ""
+    alert_telegram_chat_id: str = ""
+
+    admin_enabled: bool = True
 
     _data_dir: Path | None = field(default=None, repr=False)
     _logs_dir: Path | None = field(default=None, repr=False)
@@ -351,9 +378,12 @@ class Settings:
         trusted_origins = (
             _parse_csv(merged["TRUSTED_ORIGINS"]) if "TRUSTED_ORIGINS" in merged else []
         )
-        admin_allowed_ips = (
-            _parse_csv(merged["ADMIN_ALLOWED_IPS"]) if "ADMIN_ALLOWED_IPS" in merged else []
+        admin_ips_raw = (
+            merged.get("ADMIN_ALLOWED_IPS")
+            if "ADMIN_ALLOWED_IPS" in merged
+            else merged.get("ADMIN_ALLOWED_CIDRS")
         )
+        admin_allowed_ips = _parse_csv(admin_ips_raw) if admin_ips_raw is not None else []
         enabled_modules = (
             _parse_csv(merged["ENABLED_MODULES"])
             if "ENABLED_MODULES" in merged
@@ -429,11 +459,36 @@ class Settings:
             ssr_url=get_str("SSR_URL", ""),
             ssr_enabled=get_bool("SSR_ENABLED", False),
             resend_api_key=get_str("RESEND_API_KEY", ""),
-            default_from_email=get_str("DEFAULT_FROM_EMAIL", "noreply@localhost"),
+            default_from_email=get_str(
+                "DEFAULT_FROM_EMAIL", get_str("EMAIL_FROM", "noreply@localhost")
+            ),
+            email_backend=get_str("EMAIL_BACKEND", "auto"),
+            smtp_host=get_str("SMTP_HOST", ""),
+            smtp_port=get_int("SMTP_PORT", 587),
+            smtp_user=get_str("SMTP_USER", ""),
+            smtp_password=get_str("SMTP_PASSWORD", ""),
+            smtp_use_tls=get_bool("SMTP_USE_TLS", True),
+            media_backend=get_str("MEDIA_BACKEND", "auto"),
             s3_endpoint=get_str("S3_ENDPOINT", ""),
             s3_bucket=get_str("S3_BUCKET", ""),
             s3_access_key=get_str("S3_ACCESS_KEY", ""),
             s3_secret_key=get_str("S3_SECRET_KEY", ""),
+            s3_region=get_str("S3_REGION", "us-east-1"),
+            stripe_api_key=get_str("STRIPE_API_KEY", get_str("STRIPE_SECRET_KEY", "")),
+            stripe_webhook_secret=get_str("STRIPE_WEBHOOK_SECRET", ""),
+            stripe_success_path=get_str("STRIPE_SUCCESS_PATH", "/api/billing/success"),
+            stripe_cancel_path=get_str("STRIPE_CANCEL_PATH", "/billing/cancel"),
+            ai_provider=get_str("AI_PROVIDER", "openai"),
+            openai_api_key=get_str("OPENAI_API_KEY", ""),
+            anthropic_api_key=get_str("ANTHROPIC_API_KEY", ""),
+            gemini_api_key=get_str("GEMINI_API_KEY", ""),
+            ollama_base_url=get_str("OLLAMA_BASE_URL", "http://127.0.0.1:11434"),
+            alert_webhook_url=get_str("ALERT_WEBHOOK_URL", ""),
+            alert_slack_webhook_url=get_str("ALERT_SLACK_WEBHOOK_URL", ""),
+            alert_discord_webhook_url=get_str("ALERT_DISCORD_WEBHOOK_URL", ""),
+            alert_telegram_bot_token=get_str("ALERT_TELEGRAM_BOT_TOKEN", ""),
+            alert_telegram_chat_id=get_str("ALERT_TELEGRAM_CHAT_ID", ""),
+            admin_enabled=get_bool("ADMIN_ENABLED", True),
             _data_dir=get_path("DATA_DIR"),
             _logs_dir=get_path("LOGS_DIR"),
             _media_root=get_path("MEDIA_ROOT"),
