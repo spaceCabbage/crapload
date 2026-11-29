@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "crapload"
-version = "0.1.2"
+version = "0.2.0"
 description = "Just add business logic. Batteries-included async Python 3.13+ & Vue 3 fullstack framework."
 readme = "README.md"
 authors = [{ name = "Yehuda Freedman" }]

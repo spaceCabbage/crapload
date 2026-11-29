@@ -1,6 +1,6 @@
 {
   "name": "@crapload/client",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "Zero-dependency Vue 3 + TypeScript client runtime, offline sync, LiveView, and Bun SSR for Crapload",
   "license": "MIT",
   "homepage": "https://github.com/spaceCabbage/crapload#readme",
