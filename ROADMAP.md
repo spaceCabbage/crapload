@@ -11,7 +11,7 @@ Master issue and task tracker for building `crapload` across all 5 phases. Updat
 | Phase 2 | Native WS Bridge, Presence, `@backend` Codegen, `@crapload/client`, Offline Sync, Bun SSR, `LiveView` | 10 | 10 | Complete |
 | Phase 3 | Auth Suite, Passkeys/OAuth2, Workspaces, i18n/RTL, 32+ Mobile UI Kit, PWA/Web Push | 12 | 12 | Complete |
 | Phase 4 | Per-App `/admin` Control Plane, Jobs, Email, Media/S3, Webhooks, Stripe Billing, AI/LLM, Error Inbox | 13 | 13 | Complete |
-| Phase 5 | `ops/` Hardening & Backups, CLI/Scaffold/Docker, `starter/` + CI, `site/` App, Guardrails & Swarm | 23 | 23 | Complete |
+| Phase 5 | `ops/` Hardening & Backups, CLI/Scaffold/Docker, `starter/` + CI, `site/` App, Guardrails & Swarm | 31 | 31 | Complete |
 
 ---
 
@@ -120,3 +120,11 @@ Master issue and task tracker for building `crapload` across all 5 phases. Updat
 - [x] `#084` Implement `ops/swarm.sh` (`init`, `up`, `down`, `push`, `join-command`, `scale`, `drain`/`activate`, `sync-secrets`), `--swarm-manager`/`--swarm-worker`/`--registry` hardening in `ops/provision.sh`, and Swarm rolling deploy in `ops/deploy.sh`
 - [x] `#085` Ship first-class `docker-stack.yml`, `docker-stack.dev.yml`, `Dockerfile.caddy`, `Dockerfile.ssr`, private Tailscale `registry:2`, and `crapload doctor` Swarm pool/S3 readiness checks across `starter/` and `crapload new`
 - [x] `#086` Add `tests/test_swarm_scaling.py` suite covering secrets files, distributed cron/presence, read-only Swarm Agent security, `/admin/swarm`, CLI/doctor checks, and ops/starter Swarm configs
+- [x] `#087` Add enterprise security primitives: pure-stdlib Encrypt-then-MAC AEAD (`encrypt_value`/`decrypt_value`) + `EncryptedField`, RFC 6238 TOTP 2FA + recovery codes, Valkey `AccountLockout` in `LoginView`, strict allowlist `CORSMiddleware`, `BodySizeLimitMiddleware` (413), `MaintenanceMiddleware` (503), and `docs/SECURITY.md`
+- [x] `#088` Add core app batteries: `@cached` Valkey + LRU cache (stampede lock + O(1) tag invalidation), `crapload.seo` (`SitemapView`, `RobotsView`), cursor pagination (`ResourceView`), styled transactional email templates, and first-party cookie-free `crapload.analytics` + `/admin/analytics`
+- [x] `#089` Add Gemini-default pluggable `AIService` & `AIProviderRegistry` (`crapload.ai.service`) + enforce skinny views + service layer across `starter/` with `check_skinny_views()` AST check
+- [x] `#090` Add DX & AIX superpowers: `QueryProfiler` + N+1 detector (`X-Crapload-*` headers, `assert_max_queries`, `STRICT_N1_CHECK`), interactive Dev Error Page ("Copy for AI" + `X-Crapload-AI-Trace`), `crapload worker/db/manifest/maintenance/generate --watch`, 8 MCP tools, and hardcoded-secret/stack-hardening Doctor checks
+- [x] `#091` Expand `@crapload/client` UI kit to 38+ components (`Tabs`, `DataTable`, `Pagination`, `EmptyState`, `StatCard`, `Breadcrumbs`) with `@phosphor-icons/vue` and ship turnkey `starter/` pages (`HomePage`, `LoginPage`, `RegisterPage`, `AccountPage`, `DashboardPage`, `BillingPage`)
+- [x] `#092` Verify live single-node Swarm `make up` + `make dev`, pass `tests/test_enterprise_dx_aix_security.py`, update `spaceCabbage/crapload` URLs, and publish public GitHub repo
+- [x] `#093` Add fail-closed opt-out `TenantAwareModel` + `VERSION`, zero-dep `crapload.bugs` + `<BugReportWidget />` + `make pull-bugs`, `DropZone.vue`, full 13-page showcase parity in `crapload new` + `starter/`, Vite HMR/manifest booting in `PageView`, and Sludge/Ribis `make up [ts|lan]` Tailscale Serve workflow
+- [x] `#094` Add permanent architecture & core feature invariant regression suite (`tests/test_architecture_invariants.py`) protecting 3-dep diet, layer boundaries, skinny views, port security, opt-out tenancy, and all 13 starter pages

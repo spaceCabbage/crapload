@@ -67,9 +67,9 @@ Pure-stdlib Stripe billing implementing the **"Stay Sane Implementing Stripe"** 
 - **`.env` flags**: `STRIPE_API_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_SUCCESS_PATH`, `STRIPE_CANCEL_PATH`.
 
 ### 7. `ai` (`crapload.ai`)
-Provider-agnostic async LLM client supporting **OpenAI**, **Anthropic**, **Gemini**, and local **Ollama** over pure stdlib HTTP/SSE, with LiveView/WebSocket token streaming and cost governance.
-- **Key symbols**: `AIClient`, `AIResponse`, `AIChunk`, `AIUsageRecord`, `WithinAIBudget`, `stream_to_live_socket`.
-- **`.env` flags**: `AI_PROVIDER`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OLLAMA_BASE_URL`.
+Provider-agnostic async LLM client and pluggable service layer defaulting to **Gemini** (`gemini-2.5-flash`) with 1-line swaps to **OpenAI**, **Anthropic**, local **Ollama**, or any custom `AIProviderProtocol` drop-in over pure stdlib HTTP/SSE.
+- **Key symbols**: `AIService`, `AIProviderProtocol`, `AIProviderRegistry`, `default_ai_providers`, `AIClient`, `AIResponse`, `AIChunk`, `AIUsageRecord`, `WithinAIBudget`, `stream_to_live_socket`.
+- **`.env` flags**: `AI_PROVIDER` (`gemini` default), `AI_MODEL`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OLLAMA_BASE_URL`.
 
 ### 8. `webhooks` (`crapload.webhooks`)
 Verified inbound webhook receiver (HMAC-SHA256 + timestamp tolerance + Postgres dedupe via `InboundWebhookEvent`) and SSRF-validated outbound webhook dispatcher with exponential retry backoff and delivery logging.
@@ -81,7 +81,7 @@ PostgreSQL `SELECT ... FOR UPDATE SKIP LOCKED` persistent task queue, `@task` de
 
 ### 10. `email` (`crapload.email`)
 Smart transactional email backend: writes previews to `ConsoleEmailBackend` or `MailboxEmailBackend` (`/dev/mailbox` `MailboxDevView`) in development, and sends via `ResendEmailBackend` or `SMTPEmailBackend` in staging/production.
-- **Key symbols**: `SmartEmailBackend`, `AsyncEmailDispatcher`, `EmailMessage`, `StoredEmail`, `MailboxDevView`.
+- **Key symbols**: `SmartEmailBackend`, `AsyncEmailDispatcher`, `EmailMessage`, `StoredEmail`, `MailboxDevView`, `render_email_template`.
 - **`.env` flags**: `EMAIL_BACKEND`, `DEFAULT_FROM_EMAIL`, `RESEND_API_KEY`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_USE_TLS`.
 
 ### 11. `media` (`crapload.media`)
@@ -105,10 +105,19 @@ Self-hosted stack-fingerprinted error inbox (`ErrorGroup`, `ErrorEvent`, `ErrorI
 Per-app `LiveView`-powered `/admin` Control Plane (`@admin_site.register`, `ModelAdmin`, `AdminAction`, `admin_router`) featuring:
 - Model CRUD, search, filters, bulk actions, CSV/JSON export, and `SoftDeleteModel` Trash Bin
 - Users, sessions, RBAC, and audited user impersonation
-- Live Ops metrics (`/admin/ops`), Jobs (`/admin/jobs`), Feature Flags (`/admin/flags`), Mail (`/admin/mail`), Audit (`/admin/audit`), Error Inbox (`/admin/errors`), Webhooks (`/admin/webhooks`), Billing (`/admin/billing`), and AI (`/admin/ai`)
+- Live Ops metrics (`/admin/ops`), Swarm Cluster (`/admin/swarm`), Analytics (`/admin/analytics`), Jobs (`/admin/jobs`), Feature Flags (`/admin/flags`), Mail (`/admin/mail`), Audit (`/admin/audit`), Error Inbox (`/admin/errors`), Webhooks (`/admin/webhooks`), Billing (`/admin/billing`), and AI (`/admin/ai`)
 - Locked behind `IsAdminControlPlaneAccess`, `AdminAccessGuard`, `AdminSecurityMiddleware`, and `ADMIN_ALLOWED_IPS`.
 
 ### 17. `i18n`, `fts`, `pgvector`, & `pwa`
 - **`crapload.i18n`**: Server locale negotiation (`Accept-Language`), `I18nCatalog`, `I18nMiddleware`, and RTL detection (`is_rtl`, `RTL_LOCALES`).
-- **`fts` & `pgvector` (`crapload.orm`)**: `SearchVectorField` (`TSVECTOR` + GIN + `.search()`), `VectorField` (`VECTOR(N)` + HNSW + `.nearest()`).
+- **`fts` & `pgvector` (`crapload.orm`)**: `SearchVectorField` (`TSVECTOR` + GIN + `.search()`), `VectorField` (`VECTOR(N)` + HNSW + `.nearest()`), plus `EncryptedField` (at-rest AEAD encryption).
 - **`crapload.pwa`**: `ManifestView`, `ServiceWorkerView`, `PushSubscribeView`, `WebPushService`, and `generate_vapid_keypair()`.
+
+### 18. Enterprise Utilities (`bugs`, `cache`, `seo`, `analytics`, `auth.totp`, `auth.lockout`, `db.profiler`, `tenancy`)
+- **`crapload.bugs`**: Zero-dep in-app bug reporter (`BugReport`, `bugs_router` at `/api/bugs`, correlated redacted server logs, screenshot attachments, floating `<BugReportWidget />` + `/bugs` triage page, and `crapload pull-bugs` / `make pull-bugs` AI Markdown/JSON export).
+- **`crapload.orm.tenancy`**: Fail-closed `TenantAwareModel` + `tenant_context()` + `.all_objects` escape hatch configurable via `MULTI_TENANCY_ENABLED=true|false`.
+- **`crapload.cache`**: `Cache` + `@cached` decorator supporting Valkey/Redis + bounded LRU memory, singleflight stampede locks (`get_or_set`), and O(1) versioned tag invalidation (`invalidate_tag`).
+- **`crapload.seo`**: `SitemapEntry`, `SitemapView` (`/sitemap.xml`), and `RobotsView` (`/robots.txt`).
+- **`crapload.analytics`**: Cookie-free `AnalyticsEvent`, `AnalyticsCollectView` (`POST /api/analytics/event`), `summarize_analytics`, and `/admin/analytics`.
+- **`crapload.auth.totp` & `lockout`**: Pure-stdlib RFC 6238 TOTP 2FA (`TOTPDevice`, recovery codes, setup/confirm/verify/disable views) and Valkey `AccountLockout` (`429` + `Retry-After`).
+- **`crapload.db.profiler`**: `QueryProfilerMiddleware` (`X-Crapload-Queries`, `X-Crapload-N1-Warnings`, `STRICT_N1_CHECK`), `detect_n1`, and `assert_max_queries()`.

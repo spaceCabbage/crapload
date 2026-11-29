@@ -42,18 +42,26 @@ The official in-repo `site/` application serves `docs/*.md` directly from their 
 Before guessing URL paths, column names, or environment failures, agents and scripts can query the live application graph directly as structured JSON:
 
 ```bash
+# Full single-call app manifest (models, routes, services.py signatures, admin, Vue pages)
+uv run crapload manifest --json
+
 # Every registered PageView, ResourceView, ActionView, LiveView, and permission policy
 uv run crapload routes --json
 
 # All ORM models, field types, foreign keys, search vectors, and database indexes
 uv run crapload schema --json
 
-# Config validation, Postgres/Valkey connectivity, disk, UFW/DOCKER-USER, and security checks
+# Config, AST layer & skinny-view boundaries, secret-leak scan, and Swarm/security checks
 uv run crapload doctor --json
+
+# Export user bug reports, console/network errors, screenshots, and correlated logs for AI triage
+uv run crapload pull-bugs --limit 20 --output data/bugs_export
 
 # Recent structured log records from data/logs/app.jsonl
 uv run crapload logs --tail 100 --json
 ```
+
+Crapload also ships a zero-dependency stdio MCP server (`uv run crapload mcp`) exposing **8 read-only tools** (`crapload_doctor`, `crapload_manifest`, `crapload_routes`, `crapload_schema`, `crapload_docs`, `crapload_logs`, `crapload_migration_preview`, `crapload_swarm_status`).
 
 All `--json` commands emit deterministic JSON objects to `stdout` with non-zero exit codes on validation or health failures.
 
@@ -64,16 +72,19 @@ All `--json` commands emit deterministic JSON objects to `stdout` with non-zero 
 When `ENVIRONMENT=development` (and strictly disabled in `staging`/`production`), Crapload exposes local inspection routes alongside `data/logs/app.jsonl`:
 
 - **`/dev/logs`**: Live tail and search over structured JSONL application logs filtered by `request_id`.
-- **`/dev/queries`**: Per-request SQL query inspector showing parameterized SQL, bind parameters, execution time, and N+1 detection hints.
+- **`/dev/queries` & SQL Profiler**: `QueryProfilerMiddleware` (`DEBUG=true`) records SQL statements, exposes `X-Crapload-Queries` / `X-Crapload-N1-Warnings` headers, supports `STRICT_N1_CHECK=true` + `assert_max_queries(n)` in pytest, and feeds SQL traces into the interactive Dev Error Page (with one-click **"Copy Error for AI"** Markdown button & `X-Crapload-AI-Trace: 1` JSON).
 - **`/dev/mailbox`**: Live HTML and raw text preview of every email dispatched during local development.
 - **`/dev/showcase`**: Interactive gallery of all 30+ Tailwind v4 OKLCH UI kit components and mobile edge-to-edge primitives.
 - **Floating DevTools Dock**: In-browser overlay displaying active user, workspace, route props, WebSocket status, and active feature flags.
 
 ---
 
-## 5. Enforced Git & Code Hygiene
+## 5. Pre-Approved Safe Commands & Enforced Git Hygiene
 
-Every Crapload repository ships pre-configured `.githooks/` (`git config core.hooksPath .githooks`) and `make check`:
+Every Crapload workspace and scaffolded application ships pre-configured command whitelists alongside `.githooks/` (`git config core.hooksPath .githooks`) and `make check`:
+
+- **`.claude/settings.json`**: Auto-approves safe routine commands (`make check`, `make test`, `make format`, `make status`, `make logs`, `make pull-bugs`, `uv run pytest`, `uv run ruff`, `uv run crapload ...`, `bun run ...`, read-only `git`/`docker`/`tailscale` inspection, localhost `curl`, `mcp__crapload__*`, `mcp__playwright__*`) while explicitly denying destructive commands (`rm -rf`, `sudo`, `make purge`, `git push --force`, `git reset --hard`, `docker system prune`).
+- **`.agents/permissions.example.json`**: Official Antigravity `settings.json` `permissions` template using `"command(...)"` token-prefix rules (`allow` + `deny`) ready to merge into `~/.gemini/antigravity-cli/settings.json` or inspect via `/permissions`.
 
 1. **`.githooks/commit-msg`**: Enforces Conventional Commits (`feat(...)`, `fix(...)`, `docs(...)`, `ops(...)`, `test(...)`, `chore(...)`, `refactor(...)`) so changelogs and history remain machine-parseable.
 2. **`.githooks/pre-commit`**: Blocks accidental `.env` or private key commits, validates `AGENTS.md` size limits (`< 24,000` bytes), and runs `ruff` linting before a commit can land.

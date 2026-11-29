@@ -31,10 +31,10 @@ Zero PyPI step required—copy and run any option below:
 ### Option 1: Instant One-Shot Scaffold (`uvx`, no global install)
 
 ```bash
-uvx --from git+https://github.com/benploni/crapload.git crapload new my-app
+uvx --from git+https://github.com/spaceCabbage/crapload.git crapload new my-app
 cd my-app
 make setup    # creates .env with CSPRNG SECRET_KEY & syncs dependencies from GitHub
-make up       # starts Postgres 17, Valkey 8, ASGI server, worker, Bun SSR & Caddy
+make up       # starts Postgres 17, Valkey 8, ASGI server, worker, Bun SSR & Caddy in 1-node Swarm
 ```
 
 Generated projects automatically wire `crapload` directly to GitHub via `[tool.uv.sources]` in `pyproject.toml`.
@@ -43,10 +43,10 @@ Generated projects automatically wire `crapload` directly to GitHub via `[tool.u
 
 ```bash
 # Via uv tool install:
-uv tool install git+https://github.com/benploni/crapload.git
+uv tool install git+https://github.com/spaceCabbage/crapload.git
 
 # Or via the POSIX installer script straight from GitHub:
-curl -fsSL https://raw.githubusercontent.com/benploni/crapload/main/ops/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/spaceCabbage/crapload/main/ops/install.sh | sh
 
 # Then create your app anywhere:
 crapload new my-app && cd my-app && crapload dev
@@ -55,7 +55,7 @@ crapload new my-app && cd my-app && crapload dev
 ### Option 3: Clone the Hardened Starter Template
 
 ```bash
-git clone --depth 1 https://github.com/benploni/crapload.git
+git clone --depth 1 https://github.com/spaceCabbage/crapload.git
 cd crapload/starter
 make setup && make up
 ```
@@ -63,13 +63,13 @@ make setup && make up
 ### Option 4: Run the Official Flagship Showcase & Docs Hub Locally
 
 ```bash
-git clone --depth 1 https://github.com/benploni/crapload.git
+git clone --depth 1 https://github.com/spaceCabbage/crapload.git
 cd crapload
 uv sync
 uv run uvicorn --app-dir site server.app:app --reload
 ```
 
-> **Private-by-Default Networking**: Every host port (`BIND_IP`, `SERVER_PORT`, `CLIENT_PORT`, `SSR_PORT`, `POSTGRES_HOST_PORT`, `REDIS_HOST_PORT`, `CADDY_HTTP_PORT`, `CADDY_HTTPS_PORT`) is `.env`-overridable and binds to `127.0.0.1` by default (never `0.0.0.0` for DB or Valkey). Run `make up-ts` to preview privately over Tailscale.
+> **Private-by-Default Networking & Tailscale Dev**: Every host port (`BIND_IP`, `SERVER_PORT`, `CLIENT_PORT`, `SSR_PORT`, `POSTGRES_HOST_PORT`, `REDIS_HOST_PORT`, `CADDY_HTTP_PORT`, `CADDY_HTTPS_PORT`, `CADDY_TS_PORT`) is `.env`-overridable and binds to `127.0.0.1` by default (never `0.0.0.0` for DB or Valkey). Run `make up ts` to auto-detect your Tailscale MagicDNS host and preview privately over HTTPS via `tailscale serve`.
 
 ---
 
@@ -174,8 +174,9 @@ Crapload enforces architectural discipline mechanically—so apps stay maintaina
 | **Real-Time Bridge & SSR** | `crapload.ws`, `wire`, `inertia`, `live` | RFC 6455 `wsproto` transport, `ChannelHub`, `PresenceTracker`, `@backend` TS codegen, Bun Vue 3 SSR `PageView`, `LiveView` asyncio actors |
 | **Zero-Dep Client & UI Kit** | [`packages/crapload-client/`](packages/crapload-client/) | `useQuery`, `useMutation`, `useSubscription`, `<LiveView>`, `<Link>`, `useHead`, `useAuth`, `useFlag`, IndexedDB `OfflineQueue`, 32+ Tailwind v4 OKLCH mobile components |
 | **Auth & Workspaces** | `crapload.auth`, `rbac`, `workspaces` | Valkey-cached sessions, PATs (`Bearer`), toggleable registration/magic links, WebAuthn Passkeys, PKCE OAuth2 (Google/GitHub), multi-tenant `Workspace` isolation |
-| **Billing, AI & Webhooks** | `crapload.billing`, `ai`, `webhooks` | Customer-first Stripe sync, streaming LLM `AIClient` (OpenAI, Anthropic, Gemini, Ollama) + `WithinAIBudget`, HMAC inbound/outbound webhooks |
-| **Jobs, Mail, Media & Ops** | `crapload.jobs`, `email`, `media`, `errors`, `alerts`, `admin` | Postgres `SKIP LOCKED` queue + cron, `/dev/mailbox` + Resend/SMTP, SigV4 S3/R2 storage, `ErrorInbox`, Slack/Discord/Telegram alerts, LiveView `/admin` Control Plane |
+| **Billing, AI & Webhooks** | `crapload.billing`, `ai`, `webhooks` | Customer-first Stripe sync, Gemini-default pluggable `AIService` (OpenAI, Anthropic, Gemini, Ollama, custom drop-ins) + `WithinAIBudget`, HMAC inbound/outbound webhooks |
+| **Security, Cache & SEO** | `crapload.auth.totp`, `cache`, `seo`, `analytics` | RFC 6238 TOTP 2FA + `EncryptedField`, Valkey `AccountLockout`, strict `CORSMiddleware`, `@cached` stampede-safe cache, `/sitemap.xml`, cookie-free `AnalyticsEvent`, `docs/SECURITY.md` |
+| **Jobs, Mail, Media & Ops** | `crapload.jobs`, `email`, `media`, `errors`, `alerts`, `admin` | Postgres `SKIP LOCKED` queue + cron, `/dev/mailbox` + styled email templates + Resend/SMTP, SigV4 S3/R2 storage, `QueryProfiler` + Dev Error Page ("Copy for AI"), LiveView `/admin` Control Plane |
 | **VPS Provisioning & Backups** | [`ops/`](ops/) | `provision.sh` (UFW + `DOCKER-USER` + Tailscale Swarm), `swarm.sh` (init/join/scale/secrets), `deploy.sh` (`/api/health` rollback gate), `backup.sh` (encrypted S3/R2 + `verify`), `install.sh` |
 | **Zero-Friction Swarm Scaling** | `crapload.swarm`, `docker-stack.yml` | Single-node Swarm everywhere (`make up`/`make dev`), in-Swarm private `registry:2` on Tailscale, `*_FILE` secrets, Valkey cron/presence sync, read-only `/admin/swarm` telemetry sidecar |
 
