@@ -9,8 +9,9 @@ import pytest
 from crapload.config import Settings
 from crapload.db import DatabasePool
 from crapload.jobs import JobQueue, TaskRegistry
-from crapload.migrate import migrate, rollback
-from crapload.orm.models import TenantAwareModel
+from crapload.jobs.models import DeadLetterJob, JobRecord
+from crapload.migrate import makemigrations, migrate, rollback
+from crapload.orm import TenantAwareModel
 from crapload.rbac import User
 from crapload.redis import RedisClient
 
@@ -49,6 +50,7 @@ async def test_postgres_migrations_crud_tenant_and_jobs(tmp_path: Path) -> None:
     try:
         async with pool.ephemeral_transaction():
             mig_dir = tmp_path / "migrations"
+            makemigrations([User, Project, Note, JobRecord, DeadLetterJob], mig_dir, name="initial")
             await migrate(pool, mig_dir)
 
             owner = await User.objects.create(db=pool, email="int@example.com")

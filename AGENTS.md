@@ -54,6 +54,7 @@ Keep imports strictly acyclic:
 - `CSRFMiddleware` MUST exempt safe HTTP methods and Bearer-authenticated API calls while enforcing `Sec-Fetch-Site` + signed CSRF token on cookie mutations.
 
 ## 5. Git Practices & Workflow
+- **Branching & Auto-Release**: Do day-to-day work on the `dev` branch (never commit directly to `main`). Pushing to `dev` or opening a PR into `main` runs `.github/workflows/ci.yml` (`verify` + live Postgres 17/Valkey 8 `integration`). Merging/pushing to `main` runs `.github/workflows/release.yml`, which gates on full CI, bumps SemVer from Conventional Commits via `ops/release_version.py`, tags `vX.Y.Z`, builds wheel/sdist/client tarball + `SHA256SUMS.txt`, and publishes a GitHub Release automatically.
 - Hooks are configured via `git config core.hooksPath .githooks`.
 - **Commit messages**: Conventional Commits enforced by `.githooks/commit-msg`:
   `feat(orm): ...`, `fix(http): ...`, `docs(ops): ...`, `test(core): ...`, `chore(repo): ...`.

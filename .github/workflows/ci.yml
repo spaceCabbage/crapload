@@ -1,0 +1,100 @@
+name: CI
+
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+    branches: [main, dev]
+  workflow_call:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  verify:
+    name: Lint, Typecheck, Unit & Client Checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv & Python 3.13
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.13"
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "latest"
+
+      - name: Install dependencies
+        run: |
+          uv sync --frozen
+          bun install --cwd packages/crapload-client --frozen-lockfile || bun install --cwd packages/crapload-client
+
+      - name: Run full verification suite
+        run: make check
+
+      - name: Build client & Python distribution smoke check
+        run: |
+          bun run --cwd packages/crapload-client build
+          uv build --out-dir dist
+
+  integration:
+    name: Live Postgres 17 + Valkey 8 Integration
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_DB: crapload_test
+          POSTGRES_USER: crapload
+          POSTGRES_PASSWORD: crapload_test_password
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd="pg_isready -U crapload -d crapload_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+      valkey:
+        image: valkey/valkey:8.0-alpine
+        ports:
+          - 127.0.0.1:6379:6379
+        options: >-
+          --health-cmd="valkey-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      CRAPLOAD_INTEGRATION: "1"
+      ENVIRONMENT: development
+      POSTGRES_HOST: 127.0.0.1
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: crapload_test
+      POSTGRES_USER: crapload
+      POSTGRES_PASSWORD: crapload_test_password
+      REDIS_HOST: 127.0.0.1
+      REDIS_PORT: "6379"
+      SECRET_KEY: ci-integration-secret-key-at-least-32-chars
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv & Python 3.13
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.13"
+
+      - name: Install Python dependencies
+        run: uv sync --frozen
+
+      - name: Run live Postgres & Valkey integration tests
+        run: uv run pytest -v starter/server/test_integration.py
