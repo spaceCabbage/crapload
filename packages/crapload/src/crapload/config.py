@@ -165,10 +165,15 @@ class Settings:
 
     server_host: str = "127.0.0.1"
     server_port: int = 8000
+    bind_ip: str = "127.0.0.1"
+    client_host: str = "127.0.0.1"
+    client_port: int = 5173
+    ssr_port: int = 4173
     num_proxies: int = 1
 
     postgres_host: str = "127.0.0.1"
     postgres_port: int = 5432
+    postgres_host_port: int = None  # type: ignore[assignment]
     postgres_db: str = "crapload"
     postgres_user: str = "crapload"
     postgres_password: str = "crapload"
@@ -177,8 +182,12 @@ class Settings:
 
     redis_host: str = "127.0.0.1"
     redis_port: int = 6379
+    redis_host_port: int = None  # type: ignore[assignment]
     redis_db: int = 0
     redis_password: str = ""
+
+    caddy_http_port: int = 80
+    caddy_https_port: int = 443
 
     log_level: str = "INFO"
     log_max_bytes: int = 10 * 1024 * 1024
@@ -191,7 +200,23 @@ class Settings:
     enabled_modules: list[str] = field(default_factory=lambda: list(_DEFAULT_ENABLED_MODULES))
     auth_allow_registration: bool = False
     auth_allow_password_reset: bool = False
+    auth_allow_magic_links: bool = False
     session_ttl_seconds: int = 60 * 60 * 24 * 7
+
+    passkey_rp_id: str = ""
+    passkey_rp_name: str = ""
+
+    oauth_google_client_id: str = ""
+    oauth_google_client_secret: str = ""
+    oauth_github_client_id: str = ""
+    oauth_github_client_secret: str = ""
+
+    vapid_public_key: str = ""
+    vapid_private_key: str = ""
+    vapid_subject: str = ""
+
+    default_locale: str = "en"
+    supported_locales: list[str] = field(default_factory=lambda: ["en"])
 
     throttle_rates: dict[str, str] = field(default_factory=lambda: dict(_DEFAULT_THROTTLE_RATES))
     openapi_enabled: bool = False
@@ -216,6 +241,13 @@ class Settings:
     def __post_init__(self) -> None:
         self.base_dir = Path(self.base_dir)
         self.environment = self.environment.strip().lower()
+        if self.postgres_host_port is None:
+            self.postgres_host_port = self.postgres_port
+        if self.redis_host_port is None:
+            self.redis_host_port = self.redis_port
+        self.default_locale = self.default_locale.strip() or "en"
+        if not self.supported_locales:
+            self.supported_locales = [self.default_locale]
         if not self.allowed_hosts:
             if self.environment == "development":
                 self.allowed_hosts = _dedupe([self.domain, "localhost", "127.0.0.1"])
@@ -328,6 +360,17 @@ class Settings:
             else list(_DEFAULT_ENABLED_MODULES)
         )
 
+        postgres_port = get_int("POSTGRES_PORT", 5432)
+        postgres_host_port = get_int("POSTGRES_HOST_PORT", postgres_port)
+        redis_port = get_int("REDIS_PORT", 6379)
+        redis_host_port = get_int("REDIS_HOST_PORT", redis_port)
+        default_locale = get_str("DEFAULT_LOCALE", "en").strip() or "en"
+        supported_locales = (
+            _parse_csv(merged["SUPPORTED_LOCALES"])
+            if "SUPPORTED_LOCALES" in merged
+            else [default_locale]
+        )
+
         return cls(
             project_name=get_str("PROJECT_NAME", "crapload"),
             version=get_str("VERSION", VERSION),
@@ -338,18 +381,26 @@ class Settings:
             base_dir=resolved_base,
             server_host=get_str("SERVER_HOST", "127.0.0.1"),
             server_port=get_int("SERVER_PORT", 8000),
+            bind_ip=get_str("BIND_IP", "127.0.0.1"),
+            client_host=get_str("CLIENT_HOST", "127.0.0.1"),
+            client_port=get_int("CLIENT_PORT", 5173),
+            ssr_port=get_int("SSR_PORT", 4173),
             num_proxies=get_int("NUM_PROXIES", 1),
             postgres_host=get_str("POSTGRES_HOST", "127.0.0.1"),
-            postgres_port=get_int("POSTGRES_PORT", 5432),
+            postgres_port=postgres_port,
+            postgres_host_port=postgres_host_port,
             postgres_db=get_str("POSTGRES_DB", "crapload"),
             postgres_user=get_str("POSTGRES_USER", "crapload"),
             postgres_password=get_str("POSTGRES_PASSWORD", "crapload"),
             database_pool_min=get_int("DATABASE_POOL_MIN", 2),
             database_pool_max=get_int("DATABASE_POOL_MAX", 10),
             redis_host=get_str("REDIS_HOST", "127.0.0.1"),
-            redis_port=get_int("REDIS_PORT", 6379),
+            redis_port=redis_port,
+            redis_host_port=redis_host_port,
             redis_db=get_int("REDIS_DB", 0),
             redis_password=get_str("REDIS_PASSWORD", ""),
+            caddy_http_port=get_int("CADDY_HTTP_PORT", 80),
+            caddy_https_port=get_int("CADDY_HTTPS_PORT", 443),
             log_level=get_str("LOG_LEVEL", "INFO").upper(),
             log_max_bytes=get_int("LOG_MAX_BYTES", 10 * 1024 * 1024),
             log_backup_count=get_int("LOG_BACKUP_COUNT", 7),
@@ -359,7 +410,19 @@ class Settings:
             enabled_modules=enabled_modules,
             auth_allow_registration=get_bool("AUTH_ALLOW_REGISTRATION", False),
             auth_allow_password_reset=get_bool("AUTH_ALLOW_PASSWORD_RESET", False),
+            auth_allow_magic_links=get_bool("AUTH_ALLOW_MAGIC_LINKS", False),
             session_ttl_seconds=get_int("SESSION_TTL_SECONDS", 60 * 60 * 24 * 7),
+            passkey_rp_id=get_str("PASSKEY_RP_ID", ""),
+            passkey_rp_name=get_str("PASSKEY_RP_NAME", ""),
+            oauth_google_client_id=get_str("OAUTH_GOOGLE_CLIENT_ID", ""),
+            oauth_google_client_secret=get_str("OAUTH_GOOGLE_CLIENT_SECRET", ""),
+            oauth_github_client_id=get_str("OAUTH_GITHUB_CLIENT_ID", ""),
+            oauth_github_client_secret=get_str("OAUTH_GITHUB_CLIENT_SECRET", ""),
+            vapid_public_key=get_str("VAPID_PUBLIC_KEY", ""),
+            vapid_private_key=get_str("VAPID_PRIVATE_KEY", ""),
+            vapid_subject=get_str("VAPID_SUBJECT", ""),
+            default_locale=default_locale,
+            supported_locales=supported_locales,
             throttle_rates=_parse_throttle_rates(merged),
             openapi_enabled=get_bool("OPENAPI_ENABLED", False),
             metrics_token=get_str("METRICS_TOKEN", ""),

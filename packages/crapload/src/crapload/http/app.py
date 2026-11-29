@@ -117,12 +117,17 @@ class CraploadApp:
             self.live_registry.register(live_name, live_cls)
 
         if middleware is None:
+            from crapload.auth.sessions import AuthMiddleware
+            from crapload.i18n.catalog import I18nMiddleware
+
             self.middleware: list[Middleware] = [
                 RequestLoggingMiddleware(),
                 MetricsMiddleware(self.metrics),
                 ExceptionMiddleware(),
                 AllowedHostsMiddleware(),
                 SecurityHeadersMiddleware(),
+                AuthMiddleware(),
+                I18nMiddleware(),
                 CSRFMiddleware(),
                 IdempotencyMiddleware(),
             ]
