@@ -125,7 +125,9 @@ async function setStatus(id: string, status: string) {
               <Badge color="secondary" size="sm">{{ bug.status }}</Badge>
               <Badge v-if="bug.app_version" color="primary" size="sm">v{{ bug.app_version }}</Badge>
             </div>
-            <p class="font-mono text-xs text-muted-foreground">{{ bug.page_url || 'unknown url' }}</p>
+            <p class="font-mono text-xs text-muted-foreground">
+              {{ bug.page_url || 'unknown url' }}
+            </p>
           </div>
 
           <div class="flex flex-wrap gap-1.5">

@@ -74,9 +74,15 @@ async function submitLogin() {
         </Button>
       </form>
 
-      <div class="flex items-center justify-between border-t border-border pt-4 text-xs text-muted-foreground">
+      <div
+        class="flex items-center justify-between border-t border-border pt-4 text-xs text-muted-foreground"
+      >
         <Link href="/" class="hover:text-foreground">Back home</Link>
-        <Link v-if="allowRegistration" href="/register" class="font-medium text-primary hover:underline">
+        <Link
+          v-if="allowRegistration"
+          href="/register"
+          class="font-medium text-primary hover:underline"
+        >
           Create an account
         </Link>
       </div>

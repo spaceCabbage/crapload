@@ -73,7 +73,11 @@ const featureColumns: DataTableColumn[] = [
 
 const allFeatureRows = [
   { capability: 'Fail-Closed TenantAwareModel', layer: 'crapload.orm', status: 'Ready' },
-  { capability: 'Encrypt-then-MAC EncryptedField', layer: 'crapload.utils.crypto', status: 'Ready' },
+  {
+    capability: 'Encrypt-then-MAC EncryptedField',
+    layer: 'crapload.utils.crypto',
+    status: 'Ready',
+  },
   { capability: 'RFC 6238 TOTP 2FA + Lockout', layer: 'crapload.auth', status: 'Ready' },
   { capability: 'SQL Profiler + N+1 Detector', layer: 'crapload.db.profiler', status: 'Ready' },
   { capability: 'Gemini Default + Drop-In AIService', layer: 'crapload.ai', status: 'Ready' },
@@ -109,7 +113,8 @@ async function askAI() {
     aiReply.value = data.content || ''
     aiMeta.value = `${data.provider} · ${data.model || 'default'} (${data.total_tokens || 0} tokens)`
   } catch (err) {
-    aiError.value = err instanceof Error ? err.message : 'AI request failed (sign in at /login first)'
+    aiError.value =
+      err instanceof Error ? err.message : 'AI request failed (sign in at /login first)'
   }
 }
 </script>
@@ -152,9 +157,24 @@ async function askAI() {
         hint="psycopg, psycopg-pool, uvicorn, wsproto, cryptography, httpx"
         :icon="PhLightning"
       />
-      <StatCard label="Enabled Modules" :value="modules.length" hint="Clean-room MIT batteries" :icon="PhDatabase" />
-      <StatCard label="AI Default Provider" :value="aiProvider.toUpperCase()" hint="Drop-in protocol registry" :icon="PhSparkle" />
-      <StatCard label="Target Stack" :value="environment" hint="127.0.0.1 + Tailscale + Swarm" :icon="PhRocketLaunch" />
+      <StatCard
+        label="Enabled Modules"
+        :value="modules.length"
+        hint="Clean-room MIT batteries"
+        :icon="PhDatabase"
+      />
+      <StatCard
+        label="AI Default Provider"
+        :value="aiProvider.toUpperCase()"
+        hint="Drop-in protocol registry"
+        :icon="PhSparkle"
+      />
+      <StatCard
+        label="Target Stack"
+        :value="environment"
+        hint="127.0.0.1 + Tailscale + Swarm"
+        :icon="PhRocketLaunch"
+      />
     </div>
 
     <Tabs v-model="activeTab" :items="tabItems">
@@ -206,8 +226,9 @@ async function askAI() {
             <div>
               <h2 class="text-lg font-semibold">Gemini-Default Pluggable AI Service Layer</h2>
               <p class="text-sm text-muted-foreground">
-                Calls <code>POST /api/ai/assist</code> -&gt; <code>server/services.py:generate_ai_assist</code>.
-                Works immediately in demo mode if <code>GEMINI_API_KEY</code> is unset.
+                Calls <code>POST /api/ai/assist</code> -&gt;
+                <code>server/services.py:generate_ai_assist</code>. Works immediately in demo mode
+                if <code>GEMINI_API_KEY</code> is unset.
               </p>
             </div>
             <Badge color="primary">{{ provider }}</Badge>
@@ -250,8 +271,8 @@ async function askAI() {
             <h3 class="font-semibold">Zero-Exposure Networking + AEAD + 2FA</h3>
             <p class="text-sm text-muted-foreground">
               Dev Compose binds strictly to <code>127.0.0.1</code> (Postgres/Valkey never exposed to
-              LAN/WAN), encrypts fields with AES-256-GCM + HKDF-SHA256, and includes built-in RFC 6238
-              TOTP 2FA and Valkey login lockout.
+              LAN/WAN), encrypts fields with AES-256-GCM + HKDF-SHA256, and includes built-in RFC
+              6238 TOTP 2FA and Valkey login lockout.
             </p>
           </Card>
         </div>
@@ -286,7 +307,8 @@ make swarm-up       # Scale to single-node or multi-node encrypted Docker Swarm<
 
     <Modal :open="demoModalOpen" title="Crapload UI Modal" @update:open="demoModalOpen = $event">
       <p class="text-sm text-muted-foreground">
-        Keyboard Escape, backdrop dismiss, focus isolation, and dark/light tokens work out of the box.
+        Keyboard Escape, backdrop dismiss, focus isolation, and dark/light tokens work out of the
+        box.
       </p>
       <div class="mt-4 flex justify-end">
         <Button @click="demoModalOpen = false">Got it</Button>

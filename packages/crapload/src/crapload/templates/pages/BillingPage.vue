@@ -23,9 +23,10 @@ useHead({ title: 'Billing & Subscriptions' })
 const transport = useTransport()
 const error = ref('')
 
-const { mutateAsync: createPortalSession, isPending: portalBusy } = useMutation<{ url?: string }, void>(
-  () => transport.post('/api/billing/portal'),
-)
+const { mutateAsync: createPortalSession, isPending: portalBusy } = useMutation<
+  { url?: string },
+  void
+>(() => transport.post('/api/billing/portal'))
 
 async function openPortal() {
   error.value = ''

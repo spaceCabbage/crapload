@@ -1770,7 +1770,7 @@ declare module 'node:stream' {
 }
 """
 
-    client_css = """@import "tailwindcss";
+    client_css = """@import 'tailwindcss';
 """
 
     client_main = """import { createCraploadApp } from '@crapload/client'
@@ -2098,7 +2098,16 @@ def test_agents_md_size_and_compose_port_security() -> None:
     _write_file(root / "server" / "app.py", server_app)
     _write_file(root / "server" / "apps" / "__init__.py", "")
 
+    client_prettierrc = """{
+  "semi": false,
+  "singleQuote": true,
+  "printWidth": 100,
+  "trailingComma": "all"
+}
+"""
+
     _write_file(root / "client" / "package.json", client_pkg)
+    _write_file(root / "client" / ".prettierrc.json", client_prettierrc)
     if not client_release:
         vendor_client_package(root / "client" / "vendor" / "crapload-client")
     _write_file(root / "client" / "index.html", client_html)

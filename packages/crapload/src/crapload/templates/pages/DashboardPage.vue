@@ -66,9 +66,15 @@ async function runAssist() {
         <h1 class="text-2xl font-bold tracking-tight">{{ appName }} Workspace</h1>
       </div>
       <div class="flex items-center gap-2 text-sm">
-        <Link href="/billing" class="rounded-xl border border-border px-3 py-1.5 hover:bg-muted">Billing</Link>
-        <Link href="/account" class="rounded-xl border border-border px-3 py-1.5 hover:bg-muted">Account</Link>
-        <a href="/admin" class="rounded-xl border border-border px-3 py-1.5 hover:bg-muted">/admin</a>
+        <Link href="/billing" class="rounded-xl border border-border px-3 py-1.5 hover:bg-muted"
+          >Billing</Link
+        >
+        <Link href="/account" class="rounded-xl border border-border px-3 py-1.5 hover:bg-muted"
+          >Account</Link
+        >
+        <a href="/admin" class="rounded-xl border border-border px-3 py-1.5 hover:bg-muted"
+          >/admin</a
+        >
       </div>
     </div>
 
@@ -101,10 +107,17 @@ async function runAssist() {
       <template v-if="isAuthenticated">
         <Alert v-if="aiError" color="error" :title="aiError" />
         <Textarea v-model="aiPrompt" placeholder="Ask the pluggable AI service layer..." />
-        <Button color="primary" size="sm" :loading="aiBusy" @click="runAssist">Run AI Assist</Button>
-        <pre v-if="aiReply" class="rounded-xl bg-muted p-4 text-xs whitespace-pre-wrap">{{ aiReply }}</pre>
+        <Button color="primary" size="sm" :loading="aiBusy" @click="runAssist"
+          >Run AI Assist</Button
+        >
+        <pre v-if="aiReply" class="rounded-xl bg-muted p-4 text-xs whitespace-pre-wrap">{{
+          aiReply
+        }}</pre>
       </template>
-      <div v-else class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-muted/40 p-4">
+      <div
+        v-else
+        class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-muted/40 p-4"
+      >
         <p class="text-sm text-muted-foreground">
           Sign in to run authenticated, rate-limited AI service completions.
         </p>

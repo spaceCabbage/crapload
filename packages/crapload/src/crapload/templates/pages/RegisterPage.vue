@@ -74,9 +74,13 @@ async function submitRegister() {
 
       <Alert v-else color="warning" title="Self-registration is disabled in this environment." />
 
-      <div class="flex items-center justify-between border-t border-border pt-4 text-xs text-muted-foreground">
+      <div
+        class="flex items-center justify-between border-t border-border pt-4 text-xs text-muted-foreground"
+      >
         <Link href="/" class="hover:text-foreground">Back home</Link>
-        <Link href="/login" class="font-medium text-primary hover:underline">Already have an account?</Link>
+        <Link href="/login" class="font-medium text-primary hover:underline"
+          >Already have an account?</Link
+        >
       </div>
     </Card>
   </main>

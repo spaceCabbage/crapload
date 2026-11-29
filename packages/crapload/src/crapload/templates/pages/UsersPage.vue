@@ -59,9 +59,7 @@ async function sendInvite() {
     inviteEmail.value = ''
   } catch (err) {
     inviteError.value =
-      err instanceof Error
-        ? err.message
-        : 'Could not send invite (check workspace header/auth).'
+      err instanceof Error ? err.message : 'Could not send invite (check workspace header/auth).'
   }
 }
 </script>

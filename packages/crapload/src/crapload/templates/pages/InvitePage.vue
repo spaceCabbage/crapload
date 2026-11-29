@@ -16,9 +16,10 @@ const inviteToken = ref(props.token || '')
 const status = ref('')
 const error = ref('')
 
-const { mutateAsync: submitAcceptInvite, isPending: busy } = useMutation<unknown, { token: string }>(
-  (vars) => transport.post('/api/workspaces/invites/accept', vars),
-)
+const { mutateAsync: submitAcceptInvite, isPending: busy } = useMutation<
+  unknown,
+  { token: string }
+>((vars) => transport.post('/api/workspaces/invites/accept', vars))
 
 async function acceptInvite() {
   error.value = ''
@@ -51,7 +52,12 @@ async function acceptInvite() {
       <div class="space-y-2">
         <label class="block text-xs font-medium text-muted-foreground">Invitation Token</label>
         <Input v-model="inviteToken" placeholder="Paste workspace invitation token" />
-        <Button class="w-full" :loading="busy" :disabled="!multiTenancyEnabled" @click="acceptInvite">
+        <Button
+          class="w-full"
+          :loading="busy"
+          :disabled="!multiTenancyEnabled"
+          @click="acceptInvite"
+        >
           Join Workspace
         </Button>
       </div>

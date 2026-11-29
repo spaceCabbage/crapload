@@ -28,11 +28,14 @@ const totpCode = ref('')
 const statusMsg = ref('')
 const errorMsg = ref('')
 
-const { mutateAsync: setupTotp } = useMutation<{
-  secret?: string
-  otpauth_uri?: string
-  recovery_codes?: string[]
-}, void>(() => transport.post('/api/auth/totp/setup'))
+const { mutateAsync: setupTotp } = useMutation<
+  {
+    secret?: string
+    otpauth_uri?: string
+    recovery_codes?: string[]
+  },
+  void
+>(() => transport.post('/api/auth/totp/setup'))
 
 const { mutateAsync: verifyTotpSetup } = useMutation<unknown, { code: string }>((vars) =>
   transport.post('/api/auth/totp/confirm', vars),
@@ -126,7 +129,10 @@ async function confirmTotp() {
 
     <Card v-else class="flex items-center justify-between">
       <p class="text-sm text-muted-foreground">You are not signed in.</p>
-      <Link href="/login" class="rounded-xl bg-primary px-4 py-2 text-sm font-medium text-primary-foreground">
+      <Link
+        href="/login"
+        class="rounded-xl bg-primary px-4 py-2 text-sm font-medium text-primary-foreground"
+      >
         Sign In
       </Link>
     </Card>

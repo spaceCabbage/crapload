@@ -341,6 +341,13 @@ def test_standalone_scaffold_and_upgrade_client(tmp_path: Path) -> None:
         assert "chmod 777" not in text, f"{rel} must not use chmod 777"
 
     assert (dest / "client" / "vendor" / "crapload-client" / "package.json").is_file()
+    prettier_cfg = json.loads((dest / "client" / ".prettierrc.json").read_text(encoding="utf-8"))
+    assert prettier_cfg == {
+        "semi": False,
+        "singleQuote": True,
+        "printWidth": 100,
+        "trailingComma": "all",
+    }
     pyproject_data = tomllib.loads((dest / "pyproject.toml").read_text(encoding="utf-8"))
     assert pyproject_data["tool"]["hatch"]["build"]["targets"]["wheel"]["packages"] == ["server"]
     assert pyproject_data["tool"]["pytest"]["ini_options"]["pythonpath"] == ["."]

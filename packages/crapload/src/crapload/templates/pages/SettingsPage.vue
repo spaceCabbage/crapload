@@ -1,13 +1,5 @@
 <script setup lang="ts">
-import {
-  Badge,
-  Breadcrumbs,
-  Button,
-  Card,
-  StatCard,
-  useHead,
-  useTheme,
-} from '@crapload/client'
+import { Badge, Breadcrumbs, Button, Card, StatCard, useHead, useTheme } from '@crapload/client'
 import { PhGear, PhMoon, PhShieldCheck, PhSun } from '@phosphor-icons/vue'
 
 const props = defineProps<{
@@ -57,8 +49,8 @@ const { resolvedTheme, setTheme } = useTheme()
       <h2 class="text-base font-semibold">AI Provider &amp; Security Configuration</h2>
       <p class="text-sm text-muted-foreground">
         Active AI default: <Badge color="primary">{{ aiProvider }}</Badge> · Configure
-        <code>GEMINI_API_KEY</code>, <code>AI_PROVIDER</code>, or <code>MULTI_TENANCY_ENABLED</code>
-        inside <code>.env</code>.
+        <code>GEMINI_API_KEY</code>, <code>AI_PROVIDER</code>, or
+        <code>MULTI_TENANCY_ENABLED</code> inside <code>.env</code>.
       </p>
       <div class="flex flex-wrap gap-2">
         <Badge v-for="m in modules" :key="m" color="secondary" size="sm">{{ m }}</Badge>
