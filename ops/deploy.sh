@@ -3,7 +3,7 @@
 set -euo pipefail
 
 ENV="${ENV:-production}"
-DEPLOY_TARGET="${DEPLOY_TARGET:-compose}"
+DEPLOY_TARGET="${DEPLOY_TARGET:-swarm}"
 SKIP_PRE_DEPLOY_BACKUP="${SKIP_PRE_DEPLOY_BACKUP:-false}"
 HEALTH_RETRIES="${HEALTH_RETRIES:-30}"
 HEALTH_SLEEP="${HEALTH_SLEEP:-2}"
@@ -204,11 +204,29 @@ case "$DEPLOY_TARGET" in
     docker compose up -d --remove-orphans
     ;;
   swarm)
-    STACK_NAME="${STACK_NAME:-crapload}"
-    log "Building/pushing images and running migrations before swarm stack deploy..."
-    docker compose build
-    $CRAPLOAD_CMD migrate && MIGRATED=true
-    docker stack deploy -c "${COMPOSE_FILE:-docker-compose.yml}" "$STACK_NAME"
+    STACK_NAME="${STACK_NAME:-${PROJECT_NAME:-crapload}}"
+    STACK_FILE="${STACK_FILE:-docker-stack.yml}"
+    if [ ! -f "$STACK_FILE" ]; then
+      STACK_FILE="${COMPOSE_FILE:-docker-compose.yml}"
+    fi
+    if [ "$(docker info --format '{{.Swarm.LocalNodeState}}' 2>/dev/null || echo inactive)" != "active" ]; then
+      log "Swarm inactive; initializing single-node Swarm manager..."
+      if [ -n "${BIND_IP:-}" ] && [ "${BIND_IP}" != "127.0.0.1" ]; then
+        "$SCRIPT_DIR/swarm.sh" init --tailscale --stack "$STACK_NAME"
+      else
+        "$SCRIPT_DIR/swarm.sh" init --local --stack "$STACK_NAME"
+      fi
+    fi
+    log "Building and pushing images to ${REGISTRY_HOST:-127.0.0.1}:${REGISTRY_PORT:-5000}..."
+    "$SCRIPT_DIR/swarm.sh" push
+    log "Running transactional database migrations..."
+    if docker compose run --rm --no-deps "$SERVICE_NAME" crapload migrate; then
+      MIGRATED=true
+    else
+      $CRAPLOAD_CMD migrate && MIGRATED=true
+    fi
+    log "Deploying Swarm stack '$STACK_NAME' from $STACK_FILE..."
+    docker stack deploy -c "$STACK_FILE" --with-registry-auth --resolve-image always "$STACK_NAME"
     ;;
   systemd)
     SYSTEMD_UNIT="${SYSTEMD_UNIT:-crapload.service}"
@@ -220,7 +238,11 @@ esac
 
 # 5. Health check gate
 BIND_HOST="${BIND_IP:-127.0.0.1}"
-PORT="${SERVER_PORT:-8000}"
+if [ "$DEPLOY_TARGET" = "swarm" ]; then
+  PORT="${CADDY_HTTP_PORT:-80}"
+else
+  PORT="${SERVER_PORT:-8000}"
+fi
 DEFAULT_HEALTH_URL="http://${BIND_HOST}:${PORT}/api/health"
 HEALTH_URL="${HEALTH_URL:-$DEFAULT_HEALTH_URL}"
 

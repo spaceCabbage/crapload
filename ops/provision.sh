@@ -8,6 +8,10 @@ DEPLOY_USER="${DEPLOY_USER:-deploy}"
 SSH_PORT="${SSH_PORT:-22}"
 SSH_TAILSCALE_ONLY="${SSH_TAILSCALE_ONLY:-false}"
 ALLOW_PUBLIC_HTTP="${ALLOW_PUBLIC_HTTP:-false}"
+SWARM_MANAGER="${SWARM_MANAGER:-false}"
+SWARM_WORKER="${SWARM_WORKER:-false}"
+REGISTRY_ADDR="${REGISTRY_ADDR:-}"
+REGISTRY_PORT="${REGISTRY_PORT:-5000}"
 DOCKER_USER_ALLOW_PORTS="${DOCKER_USER_ALLOW_PORTS:-}"
 SWAP_SIZE_GB="${SWAP_SIZE_GB:-4}"
 TAILSCALE_IFACE="${TAILSCALE_IFACE:-tailscale0}"
@@ -20,13 +24,16 @@ Usage: ops/provision.sh [OPTIONS]
 Provision a hardened Debian 13 / Ubuntu 24.04 VPS for Crapload deployments.
 
 Options:
-  --dry-run             Print actions without modifying the system
-  --user <name>         Deploy username (default: deploy or $DEPLOY_USER)
-  --ssh-port <port>     SSH port (default: 22 or $SSH_PORT)
-  --tailscale-ssh       Restrict SSH ingress to Tailscale interface
-  --allow-public-http   Allow TCP 80/443 in UFW and DOCKER-USER
-  --swap-gb <gb>        Swapfile size in GiB (default: 4, 0 to skip)
-  -h, --help            Show this help message
+  --dry-run               Print actions without modifying the system
+  --user <name>           Deploy username (default: deploy or $DEPLOY_USER)
+  --ssh-port <port>       SSH port (default: 22 or $SSH_PORT)
+  --tailscale-ssh         Restrict SSH ingress to Tailscale interface
+  --allow-public-http     Allow TCP 80/443 in UFW and DOCKER-USER
+  --swarm-manager         Allow Swarm control/overlay + registry over Tailscale only
+  --swarm-worker          Allow Swarm gossip/overlay ports over Tailscale only
+  --registry <host:port>  Configure Docker insecure-registries for Tailscale registry
+  --swap-gb <gb>          Swapfile size in GiB (default: 4, 0 to skip)
+  -h, --help              Show this help message
 EOF
 }
 
@@ -48,6 +55,16 @@ while [ "$#" -gt 0 ]; do
       ;;
     --allow-public-http)
       ALLOW_PUBLIC_HTTP=true
+      ;;
+    --swarm-manager)
+      SWARM_MANAGER=true
+      ;;
+    --swarm-worker)
+      SWARM_WORKER=true
+      ;;
+    --registry)
+      REGISTRY_ADDR="${2:?--registry requires host:port}"
+      shift
       ;;
     --swap-gb)
       SWAP_SIZE_GB="${2:?--swap-gb requires a value}"
@@ -234,7 +251,21 @@ else
   fi
 fi
 
-DOCKER_DAEMON_JSON="$(cat <<'EOF'
+LIVE_RESTORE_VALUE="true"
+if [ "$SWARM_MANAGER" = true ] || [ "$SWARM_WORKER" = true ]; then
+  LIVE_RESTORE_VALUE="false"
+fi
+
+INSECURE_REG_BLOCK=""
+if [ -n "$REGISTRY_ADDR" ]; then
+  INSECURE_REG_BLOCK="$(cat <<EOF
+,
+  "insecure-registries": ["${REGISTRY_ADDR}"]
+EOF
+)"
+fi
+
+DOCKER_DAEMON_JSON="$(cat <<EOF
 {
   "log-driver": "json-file",
   "log-opts": {
@@ -242,12 +273,15 @@ DOCKER_DAEMON_JSON="$(cat <<'EOF'
     "max-file": "5"
   },
   "no-new-privileges": true,
-  "live-restore": true
+  "live-restore": ${LIVE_RESTORE_VALUE}${INSECURE_REG_BLOCK}
 }
 EOF
 )"
 write_managed_file /etc/docker/daemon.json 0644 "$DOCKER_DAEMON_JSON"
-if [ "$DRY_RUN" = false ] && systemctl is-active --quiet docker 2>/dev/null; then
+if [ "$DRY_RUN" = true ]; then
+  printf '[dry-run] daemon.json "live-restore": %s insecure-registries=%s\n' \
+    "$LIVE_RESTORE_VALUE" "${REGISTRY_ADDR:-none}"
+elif systemctl is-active --quiet docker 2>/dev/null; then
   systemctl reload docker || systemctl restart docker || true
 fi
 
@@ -260,6 +294,17 @@ if [ "$SSH_TAILSCALE_ONLY" = true ]; then
   run_cmd ufw allow in on "$TAILSCALE_IFACE" to any port "$SSH_PORT" proto tcp
 else
   run_cmd ufw allow "${SSH_PORT}/tcp"
+fi
+if [ "$SWARM_MANAGER" = true ]; then
+  run_cmd ufw allow in on "$TAILSCALE_IFACE" to any port 2377 proto tcp
+  run_cmd ufw allow in on "$TAILSCALE_IFACE" to any port 7946 proto tcp
+  run_cmd ufw allow in on "$TAILSCALE_IFACE" to any port 7946 proto udp
+  run_cmd ufw allow in on "$TAILSCALE_IFACE" to any port 4789 proto udp
+  run_cmd ufw allow in on "$TAILSCALE_IFACE" to any port "$REGISTRY_PORT" proto tcp
+elif [ "$SWARM_WORKER" = true ]; then
+  run_cmd ufw allow in on "$TAILSCALE_IFACE" to any port 7946 proto tcp
+  run_cmd ufw allow in on "$TAILSCALE_IFACE" to any port 7946 proto udp
+  run_cmd ufw allow in on "$TAILSCALE_IFACE" to any port 4789 proto udp
 fi
 if [ "$ALLOW_PUBLIC_HTTP" = true ]; then
   run_cmd ufw allow 80/tcp
@@ -285,6 +330,7 @@ ensure_chain() {
   "\$bin" -A DOCKER-USER -i "\$TAILSCALE_IFACE" -j RETURN
   "\$bin" -A DOCKER-USER -i docker0 -o docker0 -j RETURN
   "\$bin" -A DOCKER-USER -i br-+ -o br-+ -j RETURN
+  "\$bin" -A DOCKER-USER -i docker_gwbridge -o docker_gwbridge -j RETURN
   "\$bin" -A DOCKER-USER -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
   if [ -n "\$ALLOW_PORTS" ]; then
     IFS=',' read -r -a ports <<< "\$ALLOW_PORTS"
