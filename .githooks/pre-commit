@@ -59,5 +59,20 @@ while IFS= read -r file; do
 done <<< "$staged_files"
 
 if [ "${#staged_py[@]}" -gt 0 ] && command -v uv >/dev/null 2>&1 && [ -d ".venv" ]; then
+  uv run ruff format --check "${staged_py[@]}"
   uv run ruff check "${staged_py[@]}"
+fi
+
+# 4. Run prettier check on staged frontend files if installed
+staged_fe=()
+while IFS= read -r file; do
+  case "$file" in
+    packages/crapload-client/src/*.ts|packages/crapload-client/src/*.vue|packages/crapload-client/src/*.css|packages/crapload-client/src/**/*.ts|packages/crapload-client/src/**/*.vue|packages/crapload-client/src/**/*.css)
+      [ -f "$file" ] && staged_fe+=("$file")
+      ;;
+  esac
+done <<< "$staged_files"
+
+if [ "${#staged_fe[@]}" -gt 0 ] && [ -x "packages/crapload-client/node_modules/.bin/prettier" ]; then
+  packages/crapload-client/node_modules/.bin/prettier --check "${staged_fe[@]}"
 fi

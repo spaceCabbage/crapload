@@ -28,6 +28,7 @@ Transitive runtime dependencies installed by `uvicorn`:
 - `vite` / `@vitejs/plugin-vue` — MIT
 - `typescript` — Apache-2.0
 - `vue-tsc` — MIT
+- `prettier` — MIT (dev-only code formatting)
 
 ## Container & Infrastructure Stack
 
