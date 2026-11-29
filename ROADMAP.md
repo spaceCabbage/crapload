@@ -11,7 +11,7 @@ Master issue and task tracker for building `crapload` across all 5 phases. Updat
 | Phase 2 | Native WS Bridge, Presence, `@backend` Codegen, `@crapload/client`, Offline Sync, Bun SSR, `LiveView` | 10 | 10 | Complete |
 | Phase 3 | Auth Suite, Passkeys/OAuth2, Workspaces, i18n/RTL, 32+ Mobile UI Kit, PWA/Web Push | 12 | 12 | Complete |
 | Phase 4 | Per-App `/admin` Control Plane, Jobs, Email, Media/S3, Webhooks, Stripe Billing, AI/LLM, Error Inbox | 13 | 13 | Complete |
-| Phase 5 | `ops/` Hardening & Backups, CLI/Scaffold/Docker, `starter/` + CI, `site/` App, Guardrails & MCP | 17 | 17 | Complete |
+| Phase 5 | `ops/` Hardening & Backups, CLI/Scaffold/Docker, `starter/` + CI, `site/` App, Guardrails & Swarm | 23 | 23 | Complete |
 
 ---
 
@@ -114,3 +114,9 @@ Master issue and task tracker for building `crapload` across all 5 phases. Updat
 - [x] `#078` Add real PostgreSQL 17 + Valkey 8 CI integration service job with `ephemeral_db_transaction` rollback tests in `starter/.github/workflows/ci.yml`
 - [x] `#079` Add pure-stdlib `crapload mcp` stdio MCP server, `.agents/skills/` workspace skills, and `.agents/plugins/` configs for both repo and `starter/`
 - [x] `#080` Support zero-PyPI direct-from-GitHub onboarding (`uvx --from git+...`, `[tool.uv.sources]`, `ops/install.sh`) and polish flagship `README.md`
+- [x] `#081` Upgrade core runtime for horizontal scaling (`*_FILE` Docker Secrets resolution in `Settings.from_env()`, Redis `HDEL`, distributed Valkey `CronScheduler` minute locks, Valkey-backed `PresenceTracker`)
+- [x] `#082` Implement pure-stdlib read-only allowlisted Swarm Agent sidecar (`crapload swarm-agent`, `/cluster` redaction) and `SwarmClient` (`crapload.swarm`)
+- [x] `#083` Add read-only `/admin/swarm` Control Plane cluster, node, service & task viewer with copy-paste CLI runbooks (without mounting Docker socket on `server`)
+- [x] `#084` Implement `ops/swarm.sh` (`init`, `up`, `down`, `push`, `join-command`, `scale`, `drain`/`activate`, `sync-secrets`), `--swarm-manager`/`--swarm-worker`/`--registry` hardening in `ops/provision.sh`, and Swarm rolling deploy in `ops/deploy.sh`
+- [x] `#085` Ship first-class `docker-stack.yml`, `docker-stack.dev.yml`, `Dockerfile.caddy`, `Dockerfile.ssr`, private Tailscale `registry:2`, and `crapload doctor` Swarm pool/S3 readiness checks across `starter/` and `crapload new`
+- [x] `#086` Add `tests/test_swarm_scaling.py` suite covering secrets files, distributed cron/presence, read-only Swarm Agent security, `/admin/swarm`, CLI/doctor checks, and ops/starter Swarm configs
