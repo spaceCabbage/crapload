@@ -176,7 +176,8 @@ Crapload enforces architectural discipline mechanically—so apps stay maintaina
 | **Auth & Workspaces** | `crapload.auth`, `rbac`, `workspaces` | Valkey-cached sessions, PATs (`Bearer`), toggleable registration/magic links, WebAuthn Passkeys, PKCE OAuth2 (Google/GitHub), multi-tenant `Workspace` isolation |
 | **Billing, AI & Webhooks** | `crapload.billing`, `ai`, `webhooks` | Customer-first Stripe sync, streaming LLM `AIClient` (OpenAI, Anthropic, Gemini, Ollama) + `WithinAIBudget`, HMAC inbound/outbound webhooks |
 | **Jobs, Mail, Media & Ops** | `crapload.jobs`, `email`, `media`, `errors`, `alerts`, `admin` | Postgres `SKIP LOCKED` queue + cron, `/dev/mailbox` + Resend/SMTP, SigV4 S3/R2 storage, `ErrorInbox`, Slack/Discord/Telegram alerts, LiveView `/admin` Control Plane |
-| **VPS Provisioning & Backups** | [`ops/`](ops/) | `provision.sh` (UFW + `DOCKER-USER` anti-bypass), `deploy.sh` (`/api/health` rollback gate), `backup.sh` (encrypted S3/R2 + `verify`), `install.sh` |
+| **VPS Provisioning & Backups** | [`ops/`](ops/) | `provision.sh` (UFW + `DOCKER-USER` + Tailscale Swarm), `swarm.sh` (init/join/scale/secrets), `deploy.sh` (`/api/health` rollback gate), `backup.sh` (encrypted S3/R2 + `verify`), `install.sh` |
+| **Zero-Friction Swarm Scaling** | `crapload.swarm`, `docker-stack.yml` | Single-node Swarm everywhere (`make up`/`make dev`), in-Swarm private `registry:2` on Tailscale, `*_FILE` secrets, Valkey cron/presence sync, read-only `/admin/swarm` telemetry sidecar |
 
 ---
 
@@ -184,14 +185,18 @@ Crapload enforces architectural discipline mechanically—so apps stay maintaina
 
 ```bash
 make setup                 # Create .env with CSPRNG SECRET_KEY + sync deps + install git hooks
-make up / make up-ts       # Start stack on 127.0.0.1 or strictly on tailscale0
-make dev                   # Hot-reload ASGI server + Vite dev server
+make up / make up-ts       # Start single-node Swarm stack (127.0.0.1 or strictly on tailscale0)
+make dev                   # Single-node Swarm with hot-reload Uvicorn + Vite HMR overlay
+make swarm-join-cmd        # Print copy-paste worker VPS provision + Swarm join commands
+make scale REPLICAS='server=3 worker=2'  # Scale stateless replicas across Swarm nodes
+make swarm-status          # Inspect Swarm nodes, services, and tasks (or view /admin/swarm)
+make sync-secrets          # Sync .env credentials into versioned Docker Swarm Secrets (*_FILE)
 make makemigrations        # Generate reversible UP_SQL / DOWN_SQL migrations
 make migrate / rollback    # Apply or roll back database migrations
 make seed / superuser      # Run idempotent seeders or create superuser
 make format / make check   # Ruff + Prettier + vue-tsc + AGENTS.md budget + doctor + pytest
 make typecheck             # Static type check (ty / pyright / mypy + vue-tsc)
-make deploy ENV=production # Pre-deploy snapshot, migrate, /api/health gate, rollback
+make deploy ENV=production # Pre-deploy snapshot, migrate, Swarm rolling update, rollback gate
 make backup / restore      # Encrypted pg_dump + media snapshots to S3/R2
 ```
 

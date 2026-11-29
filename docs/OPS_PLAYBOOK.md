@@ -95,3 +95,25 @@ The per-app `/admin` LiveView control plane is powerful (model CRUD, user impers
 2. **IP / Tailnet Allowlist (`ADMIN_ALLOWED_IPS`)**: Middleware rejects `/admin/*` requests outside configured CIDRs (defaulting in production to Tailscale CGNAT `100.64.0.0/10` and `127.0.0.1/32`).
 3. **CSRF + `Sec-Fetch-Site`**: All `/admin` mutations enforce signed CSRF tokens and strict same-origin `Sec-Fetch-Site` headers.
 4. **Audit Trail**: Every `/admin` login, model edit, bulk action, flag toggle, and user impersonation writes an immutable `AuditEvent` record.
+
+---
+
+## 6. Docker Swarm: Single-Node to Multi-Node Scale-Out
+
+Crapload runs **single-node Docker Swarm everywhere** out of the box (`docker-stack.yml`), so scaling from 1 laptop/VPS to a multi-node cluster never requires rewriting orchestration:
+
+1. **Single-Node Boot (`make up` / `make dev`)**:
+   - `make up` runs `crapload swarm init` (advertising on `127.0.0.1` locally or Tailscale IP with `make up-ts`), auto-labels the manager node (`crapload.data=true`, `crapload.edge=true`, `crapload.registry=true`), builds images into an in-Swarm private `registry:2` service, and runs `docker stack deploy -c docker-stack.yml`.
+   - `make dev` layers `docker-stack.dev.yml` onto the same Swarm stack for Uvicorn `--reload` + Vite HMR with local bind mounts on the manager node.
+2. **Tailscale-Only Swarm Ports & Private Registry (`ops/provision.sh`)**:
+   - Run `ops/provision.sh --swarm-manager --registry <ts-ip>:5000` on node #1 and `--swarm-worker --registry <ts-ip>:5000` on worker nodes.
+   - Opens Swarm ports (`2377/tcp`, `7946/tcp+udp`, `4789/udp`, and registry `5000/tcp` on manager) **strictly on `tailscale0`** — never public WAN — sets `live-restore: false` (required by Swarm mode), and configures Docker's `insecure-registries` over WireGuard encryption alongside `htpasswd` registry auth.
+3. **Adding Node #2 & Scaling Out (`ops/swarm.sh` / `crapload swarm`)**:
+   - On manager: run `crapload swarm join-command --role worker` to get the exact 3-step copy-paste command block (`ops/provision.sh --swarm-worker`, `docker swarm join`, `docker login`).
+   - Run `crapload swarm scale server=3 worker=2 ssr=2` to roll stateless services out across nodes.
+   - `postgres`, `valkey`, `cron`, `caddy` (with baked `/srv/static` assets from `Dockerfile.caddy`), and `registry` remain safely pinned via placement labels (`crapload.data`, `crapload.edge`, `crapload.registry`).
+   - Multi-replica readiness: `CronScheduler.run_due(..., redis=...)` uses Valkey `SET NX EX` minute-bucket locks, `PresenceTracker` syncs across replicas via Valkey hashes, and `crapload doctor --json` checks connection pool budgets (`SERVER_REPLICAS * UVICORN_WORKERS * DATABASE_POOL_MAX`) and warns if `SERVER_REPLICAS > 1` without `MEDIA_BACKEND=s3` + `S3_BUCKET`.
+4. **Optional `*_FILE` Docker Secrets (`crapload swarm sync-secrets`)**:
+   - Keep `.env` / `.env.<ENVIRONMENT>` ergonomic on day 1, or run `crapload swarm sync-secrets` to push versioned Swarm secrets. `Settings.from_env()` automatically resolves `<KEY>_FILE` (`/run/secrets/...`) whenever `<KEY>` is unset/empty.
+5. **Read-Only Swarm Control Plane (`/admin/swarm`)**:
+   - The `swarm-agent` sidecar (`crapload swarm-agent`, pure stdlib, pinned to `node.role == manager`) proxies only read-only `GET /health`, `/cluster`, `/nodes`, `/services`, `/tasks`, `/info` paths behind constant-time Bearer auth and strips `JoinTokens`—so the `server` web container **never mounts `/var/run/docker.sock`**. All mutations remain explicit in `crapload swarm`.

@@ -13,8 +13,10 @@ description: Use this skill when configuring ports, .env overrides, Docker Compo
    - `Settings.validate()` rejects weak/default `SECRET_KEY` or `DOMAIN=localhost` in `staging`/`production`.
    - `/dev/*` views MUST return `404` outside `development`. `/admin` enforces `ADMIN_ALLOWED_IPS` CIDR allowlists, active staff/superuser RBAC, and `AuditLog` entries.
    - Outbound webhooks & alerts MUST pass `validate_outbound_url` SSRF checks.
-3. **Hardened Ops Scripts (`ops/`)**:
-   - `ops/provision.sh`: UFW default-deny + anti-UFW-bypass `DOCKER-USER` chain, fail2ban, sysctl, swap, non-root user.
-   - `ops/deploy.sh`: `ENV=staging|production`, pre-deploy snapshot, `crapload migrate`, `/api/health` readiness gate, rollback on failure.
+3. **Hardened Ops & Single-Node-to-Swarm (`ops/`)**:
+   - `ops/provision.sh`: UFW default-deny + `DOCKER-USER` anti-bypass chain, fail2ban, sysctl, swap, non-root user, `--swarm-manager`/`--swarm-worker` (Tailscale-only `2377/7946/4789` + `5000`), `--registry` TLS-free Tailnet config (`live-restore: false`).
+   - `ops/swarm.sh` (`crapload swarm`): single-node Swarm init + `crapload.{data,edge,registry}=true` labels, private `registry:2`, `join-command`, `scale`, `drain`/`activate`, `sync-secrets` (`*_FILE`).
+   - `ops/deploy.sh`: Swarm rolling deploy with `migrate`, `/api/health` gate, and rollback (`DEPLOY_TARGET=swarm|compose|systemd`).
    - `ops/backup.sh`: encrypted `pg_dump` + media + AWS SigV4 upload (`backup`, `verify`, `restore`, `install-timer`).
+   - Keep `server` socket-free: `/admin/swarm` reads strictly from the allowlisted `crapload swarm-agent` sidecar (`SWARM_AGENT_URL`).
 4. **Verify**: Run `uv run crapload doctor --json` and `bash -n ops/*.sh` before shipping.
