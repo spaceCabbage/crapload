@@ -9,7 +9,7 @@ Master issue and task tracker for building `crapload` across all 5 phases. Updat
 | Phase 0 | Repo Hygiene, Git Hooks, Licensing, Exact Pins, Dual `AGENTS.md` | 6 | 6 | Complete |
 | Phase 1 | Served-Ready Docs & Core Python Framework (`utils` -> `testing` + OpenAPI/Metrics/ORM Mixins) | 22 | 22 | Complete |
 | Phase 2 | Native WS Bridge, Presence, `@backend` Codegen, `@crapload/client`, Offline Sync, Bun SSR, `LiveView` | 10 | 10 | Complete |
-| Phase 3 | Auth Suite, Passkeys/OAuth2, Workspaces, i18n/RTL, 32+ Mobile UI Kit, PWA/Web Push | 0 | 12 | Planned |
+| Phase 3 | Auth Suite, Passkeys/OAuth2, Workspaces, i18n/RTL, 32+ Mobile UI Kit, PWA/Web Push | 12 | 12 | Complete |
 | Phase 4 | Per-App `/admin` Control Plane, Jobs, Email, Media/S3, Webhooks, Stripe Billing, AI/LLM, Error Inbox | 0 | 13 | Planned |
 | Phase 5 | `ops/` Hardening & Backups, CLI/Scaffold/Docker, `starter/` + CI, `site/` App & E2E | 0 | 11 | Planned |
 
@@ -68,18 +68,18 @@ Master issue and task tracker for building `crapload` across all 5 phases. Updat
 - [x] `#038` Add Phase 2 WebSocket, Presence, SSR, `@crapload/client`, and LiveView test suite
 
 ## Phase 3 — Auth Suite, Security, Workspaces, i18n/RTL & Mobile UI Kit
-- [ ] `#039` Implement Valkey-cached Postgres cookie sessions (`HttpOnly`/`Secure`/`SameSite`) + Personal API Tokens (Bearer)
-- [ ] `#040` Implement config-toggled Auth flows (Login, Profile, Sessions/Devices, Register, Password Reset, Email Verification, Magic Links)
-- [ ] `#041` Implement pure-Python WebAuthn/Passkeys & OAuth2 (Google/GitHub) providers
-- [ ] `#042` Implement toggleable Multi-Tenant Workspaces/Organizations module (org switcher, invites, tenant queryset scoping)
-- [ ] `#043` Implement `crapload.i18n` server-side locale catalogs, `Accept-Language` negotiation, and RTL support
-- [ ] `#044` Build Tailwind v4 OKLCH 1-file `@theme` tokens, zero-flash `useTheme`, `--keyboard-height` / safe-area utilities, and 7x4x3 `useVariants`
-- [ ] `#045` Build all 20 Foolstack parity UI components in Vue 3 + TypeScript (`Button`, `Input`, `Modal`, `Select`, etc.) with logical RTL classes
-- [ ] `#046` Build 12+ Mobile & Collab primitives (`AppShell`, `BottomTabBar`, `TopAppBar`, `BottomSheet`, `PullToRefresh`, `SwipeActions`, `Toast`, `Skeleton`, `CommandPalette`, `InstallPrompt`, `PresenceAvatars`, `OfflineBanner`)
-- [ ] `#047` Build dev-only `/dev/showcase` interactive gallery & floating DevTools dock
-- [ ] `#048` Implement native PWA generator (manifest, Service Worker SWR caching, pure-Python VAPID Web Push)
-- [ ] `#049` Add Phase 3 Auth, Passkeys, Workspaces, i18n, and UI component tests
-- [ ] `#050` Verify Phase 3 Python checks + `bun run typecheck` + `bun run build`
+- [x] `#039` Implement Valkey-cached Postgres cookie sessions (`HttpOnly`/`Secure`/`SameSite`) + Personal API Tokens (Bearer)
+- [x] `#040` Implement config-toggled Auth flows (Login, Profile, Sessions/Devices, Register, Password Reset, Email Verification, Magic Links)
+- [x] `#041` Implement pure-Python WebAuthn/Passkeys & OAuth2 (Google/GitHub) providers
+- [x] `#042` Implement toggleable Multi-Tenant Workspaces/Organizations module (org switcher, invites, tenant queryset scoping)
+- [x] `#043` Implement `crapload.i18n` server-side locale catalogs, `Accept-Language` negotiation, and RTL support
+- [x] `#044` Build Tailwind v4 OKLCH 1-file `@theme` tokens, zero-flash `useTheme`, `--keyboard-height` / safe-area utilities, and 7x4x3 `useVariants`
+- [x] `#045` Build all 20 Foolstack parity UI components in Vue 3 + TypeScript (`Button`, `Input`, `Modal`, `Select`, etc.) with logical RTL classes
+- [x] `#046` Build 12+ Mobile & Collab primitives (`AppShell`, `BottomTabBar`, `TopAppBar`, `BottomSheet`, `PullToRefresh`, `SwipeActions`, `Toast`, `Skeleton`, `CommandPalette`, `InstallPrompt`, `PresenceAvatars`, `OfflineBanner`)
+- [x] `#047` Build dev-only `/dev/showcase` interactive gallery & floating DevTools dock
+- [x] `#048` Implement native PWA generator (manifest, Service Worker SWR caching, pure-Python VAPID Web Push)
+- [x] `#049` Add Phase 3 Auth, Passkeys, Workspaces, i18n, and UI component tests
+- [x] `#050` Verify Phase 3 Python checks + `bun run typecheck` + `bun run build`
 
 ## Phase 4 — Batteries, Billing, AI/LLM & Per-App `/admin` Control Plane
 - [ ] `#051` Implement Postgres `SKIP LOCKED` persistent job queue, retries, dead-letter table, and cron scheduler
