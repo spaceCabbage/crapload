@@ -1,0 +1,243 @@
+services:
+  registry:
+    image: registry:2
+    environment:
+      REGISTRY_STORAGE_DELETE_ENABLED: "true"
+      REGISTRY_AUTH: htpasswd
+      REGISTRY_AUTH_HTPASSWD_REALM: Crapload Swarm Registry
+      REGISTRY_AUTH_HTPASSWD_PATH: /auth/htpasswd
+    ports:
+      - target: 5000
+        published: ${REGISTRY_PORT:-5000}
+        protocol: tcp
+        mode: host
+    volumes:
+      - registry_data:/var/lib/registry
+      - ./data/registry:/auth:ro
+    networks:
+      - internal
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.crapload.registry == true
+      restart_policy:
+        condition: on-failure
+
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-crapload_starter}
+      POSTGRES_USER: ${POSTGRES_USER:-crapload}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-crapload}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - internal
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.crapload.data == true
+      restart_policy:
+        condition: on-failure
+
+  valkey:
+    image: valkey/valkey:8.0-alpine
+    command: >
+      sh -c 'if [ -n "$$REDIS_PASSWORD" ]; then exec valkey-server --appendonly yes --requirepass "$$REDIS_PASSWORD"; else exec valkey-server --appendonly yes; fi'
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    volumes:
+      - valkey_data:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - internal
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.crapload.data == true
+      restart_policy:
+        condition: on-failure
+
+  swarm-agent:
+    image: ${REGISTRY_HOST:-127.0.0.1}:${REGISTRY_PORT:-5000}/${PROJECT_NAME:-crapload-starter}-server:${IMAGE_TAG:-latest}
+    command: ["uv", "run", "crapload", "swarm-agent", "--host", "0.0.0.0", "--port", "9099"]
+    environment:
+      SWARM_AGENT_TOKEN: ${SWARM_AGENT_TOKEN:-}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:9099/health', timeout=2)\""]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    networks:
+      - internal
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.role == manager
+      restart_policy:
+        condition: on-failure
+
+  server:
+    image: ${REGISTRY_HOST:-127.0.0.1}:${REGISTRY_PORT:-5000}/${PROJECT_NAME:-crapload-starter}-server:${IMAGE_TAG:-latest}
+    user: "10001:10001"
+    cap_drop:
+      - ALL
+    env_file:
+      - .env
+    environment:
+      POSTGRES_HOST: postgres
+      REDIS_HOST: valkey
+      SERVER_HOST: 0.0.0.0
+      SERVER_PORT: ${SERVER_PORT:-8000}
+      SSR_URL: http://ssr:${SSR_PORT:-4173}/render
+      SWARM_AGENT_URL: http://swarm-agent:9099
+      SWARM_AGENT_TOKEN: ${SWARM_AGENT_TOKEN:-}
+    command: >
+      sh -c 'exec uv run uvicorn server.app:app --host 0.0.0.0 --port ${SERVER_PORT:-8000} --workers ${UVICORN_WORKERS:-1} --proxy-headers'
+    volumes:
+      - ./data:/app/data
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:${SERVER_PORT:-8000}/api/health', timeout=3)\""]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks:
+      - internal
+    deploy:
+      replicas: ${SERVER_REPLICAS:-1}
+      update_config:
+        parallelism: 1
+        delay: 5s
+        order: start-first
+        failure_action: rollback
+      rollback_config:
+        parallelism: 1
+        delay: 5s
+      restart_policy:
+        condition: on-failure
+
+  worker:
+    image: ${REGISTRY_HOST:-127.0.0.1}:${REGISTRY_PORT:-5000}/${PROJECT_NAME:-crapload-starter}-server:${IMAGE_TAG:-latest}
+    user: "10001:10001"
+    cap_drop:
+      - ALL
+    env_file:
+      - .env
+    environment:
+      POSTGRES_HOST: postgres
+      REDIS_HOST: valkey
+    command: ["uv", "run", "crapload", "worker"]
+    volumes:
+      - ./data:/app/data
+    networks:
+      - internal
+    deploy:
+      replicas: ${WORKER_REPLICAS:-1}
+      update_config:
+        parallelism: 1
+        delay: 5s
+        failure_action: rollback
+      restart_policy:
+        condition: on-failure
+
+  cron:
+    image: ${REGISTRY_HOST:-127.0.0.1}:${REGISTRY_PORT:-5000}/${PROJECT_NAME:-crapload-starter}-server:${IMAGE_TAG:-latest}
+    user: "10001:10001"
+    cap_drop:
+      - ALL
+    env_file:
+      - .env
+    environment:
+      POSTGRES_HOST: postgres
+      REDIS_HOST: valkey
+    command: ["uv", "run", "crapload", "worker", "--cron"]
+    volumes:
+      - ./data:/app/data
+    networks:
+      - internal
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.crapload.data == true
+      restart_policy:
+        condition: on-failure
+
+  ssr:
+    image: ${REGISTRY_HOST:-127.0.0.1}:${REGISTRY_PORT:-5000}/${PROJECT_NAME:-crapload-starter}-ssr:${IMAGE_TAG:-latest}
+    user: "1000:1000"
+    cap_drop:
+      - ALL
+    environment:
+      SSR_PORT: ${SSR_PORT:-4173}
+    networks:
+      - internal
+    deploy:
+      replicas: ${SSR_REPLICAS:-1}
+      update_config:
+        parallelism: 1
+        delay: 5s
+        order: start-first
+      restart_policy:
+        condition: on-failure
+
+  caddy:
+    image: ${REGISTRY_HOST:-127.0.0.1}:${REGISTRY_PORT:-5000}/${PROJECT_NAME:-crapload-starter}-caddy:${IMAGE_TAG:-latest}
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+      SERVER_PORT: ${SERVER_PORT:-8000}
+      CLIENT_PORT: ${CLIENT_PORT:-5173}
+    ports:
+      - target: 80
+        published: ${CADDY_HTTP_PORT:-80}
+        protocol: tcp
+        mode: host
+      - target: 443
+        published: ${CADDY_HTTPS_PORT:-443}
+        protocol: tcp
+        mode: host
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - internal
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.crapload.edge == true
+      restart_policy:
+        condition: on-failure
+
+volumes:
+  registry_data:
+  postgres_data:
+  valkey_data:
+  caddy_data:
+  caddy_config:
+
+networks:
+  internal:
+    driver: overlay
+    attachable: true
+    driver_opts:
+      encrypted: "true"

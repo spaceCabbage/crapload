@@ -42,6 +42,7 @@ services:
       - internal
 
   server:
+    image: ${REGISTRY_HOST:-127.0.0.1}:${REGISTRY_PORT:-5000}/${PROJECT_NAME:-crapload-starter}-server:${IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: server/Dockerfile
@@ -82,6 +83,7 @@ services:
       - internal
 
   worker:
+    image: ${REGISTRY_HOST:-127.0.0.1}:${REGISTRY_PORT:-5000}/${PROJECT_NAME:-crapload-starter}-server:${IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: server/Dockerfile
@@ -108,7 +110,10 @@ services:
       - internal
 
   ssr:
-    image: oven/bun:1.2-alpine
+    image: ${REGISTRY_HOST:-127.0.0.1}:${REGISTRY_PORT:-5000}/${PROJECT_NAME:-crapload-starter}-ssr:${IMAGE_TAG:-latest}
+    build:
+      context: .
+      dockerfile: Dockerfile.ssr
     restart: unless-stopped
     user: "1000:1000"
     cap_drop:
@@ -127,7 +132,10 @@ services:
       - internal
 
   caddy:
-    image: caddy:2-alpine
+    image: ${REGISTRY_HOST:-127.0.0.1}:${REGISTRY_PORT:-5000}/${PROJECT_NAME:-crapload-starter}-caddy:${IMAGE_TAG:-latest}
+    build:
+      context: .
+      dockerfile: Dockerfile.caddy
     restart: unless-stopped
     cap_drop:
       - ALL

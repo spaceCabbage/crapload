@@ -1,0 +1,73 @@
+# Layered onto docker-stack.yml by `make dev` for single-node live hot-reload in Swarm.
+services:
+  postgres:
+    ports:
+      - "${BIND_IP:-127.0.0.1}:${POSTGRES_HOST_PORT:-5432}:5432"
+
+  valkey:
+    ports:
+      - "${BIND_IP:-127.0.0.1}:${REDIS_HOST_PORT:-6379}:6379"
+
+  server:
+    environment:
+      DEBUG: "true"
+      UVICORN_WORKERS: "1"
+    command: >
+      uv run uvicorn server.app:app
+      --host 0.0.0.0
+      --port ${SERVER_PORT:-8000}
+      --reload
+    ports:
+      - "${BIND_IP:-127.0.0.1}:${SERVER_PORT:-8000}:${SERVER_PORT:-8000}"
+    volumes:
+      - ./server:/app/server
+      - ./data:/app/data
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.role == manager
+
+  worker:
+    volumes:
+      - ./server:/app/server
+      - ./data:/app/data
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.role == manager
+
+  ssr:
+    volumes:
+      - ./client:/app/client:ro
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.role == manager
+
+  client:
+    image: oven/bun:1.2-alpine
+    user: "1000:1000"
+    working_dir: /app/client
+    environment:
+      CLIENT_HOST: 0.0.0.0
+      CLIENT_PORT: ${CLIENT_PORT:-5173}
+      SERVER_HOST: server
+      SERVER_PORT: ${SERVER_PORT:-8000}
+    command: ["sh", "-c", "bun install && bun run dev --host 0.0.0.0 --port ${CLIENT_PORT:-5173}"]
+    ports:
+      - target: ${CLIENT_PORT:-5173}
+        published: ${CLIENT_PORT:-5173}
+        protocol: tcp
+        mode: host
+    volumes:
+      - ./client:/app/client
+    networks:
+      - internal
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.role == manager

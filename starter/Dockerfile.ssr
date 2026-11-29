@@ -1,0 +1,11 @@
+FROM oven/bun:1.2-alpine
+
+WORKDIR /app/client
+COPY client/package.json client/bun.lock* ./
+RUN bun install
+COPY client ./
+RUN bun run build || true
+
+USER 1000:1000
+EXPOSE 4173
+CMD ["bun", "run", "ssr"]

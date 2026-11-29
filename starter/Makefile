@@ -7,52 +7,64 @@ BIND_IP ?= 127.0.0.1
 SERVER_PORT ?= 8000
 CLIENT_PORT ?= 5173
 ENV ?= staging
+STACK_NAME ?= crapload-starter
+REPLICAS ?= server=2
 
-.PHONY: help setup up up-ts down logs dev migrate makemigrations superuser seed format typecheck check test deploy backup restore doctor
+.PHONY: help setup up up-ts down logs dev makemigrations migrate superuser seed format typecheck check test deploy backup restore doctor swarm-init swarm-join-cmd swarm-status scale sync-secrets
 
 help:
 	@echo "Crapload Starter Commands (.env overrides active)"
-	@echo "  make setup          - Generate .env with CSPRNG SECRET_KEY and sync dependencies"
-	@echo "  make up             - Start full Docker Compose stack bound to BIND_IP=$(BIND_IP)"
-	@echo "  make up-ts          - Start stack bound strictly to Tailscale interface IP"
-	@echo "  make down           - Stop Docker Compose services"
-	@echo "  make logs           - Follow Docker Compose service logs"
-	@echo "  make dev            - Run local ASGI reload server + Vite dev client"
-	@echo "  make makemigrations - Generate reversible SQL migrations"
-	@echo "  make migrate        - Apply pending database migrations"
-	@echo "  make superuser      - Create an initial superuser account"
-	@echo "  make seed           - Run idempotent starter database seeders"
-	@echo "  make format         - Format Python (ruff) and Vue/TS (prettier)"
-	@echo "  make check          - Verify AGENTS.md size, ruff, vue-tsc, prettier, and pytest"
-	@echo "  make test           - Run pytest test suite"
-	@echo "  make deploy         - Deploy to ENV=$(ENV) with pre-deploy snapshot & health gate"
+	@echo "  make setup          - Generate .env (SECRET_KEY, REGISTRY_PASSWORD, SWARM_AGENT_TOKEN) & sync"
+	@echo "  make up             - Init 1-node Swarm, build/push to private registry, deploy stack"
+	@echo "  make up-ts          - Init/deploy single-node Swarm strictly on Tailscale IP"
+	@echo "  make dev            - Deploy Swarm stack with live hot-reload override (Uvicorn + Vite)"
+	@echo "  make down           - Remove Swarm stack"
+	@echo "  make logs           - Follow Swarm service logs"
+	@echo "  make swarm-status   - Inspect Swarm nodes, services, and tasks"
+	@echo "  make swarm-join-cmd - Print worker join + provision + registry commands for node #2"
+	@echo "  make scale          - Scale services (e.g. make scale REPLICAS='server=3 worker=2')"
+	@echo "  make sync-secrets   - Sync .env secrets into versioned Docker Swarm secrets"
+	@echo "  make deploy         - Build, push, run migrations, rolling-update Swarm with health rollback"
 	@echo "  make backup         - Run encrypted Postgres + media backup to S3/R2"
 	@echo "  make restore        - Restore Postgres + media from encrypted backup"
-	@echo "  make doctor         - Inspect runtime, config, and security posture"
+	@echo "  make doctor         - Inspect runtime, config, pool budget, and security posture"
 
 setup:
 	@if [ ! -f .env ]; then cp .env.example .env; fi
-	@python3 -c 'import pathlib, secrets; p = pathlib.Path(".env"); txt = p.read_text(); p.write_text(txt.replace("crapload-insecure-dev-key-change-me", secrets.token_urlsafe(48)))'
+	@python3 -c 'import pathlib, secrets; p = pathlib.Path(".env"); txt = p.read_text(); txt = txt.replace("crapload-insecure-dev-key-change-me", secrets.token_urlsafe(48)); p.write_text(txt)'
 	@uv sync
 	@if [ -f client/package.json ] && command -v bun >/dev/null 2>&1; then bun install --cwd client; fi
 	@echo "✅ Starter setup complete"
 
 up:
-	@docker compose up -d --build
+	@uv run crapload swarm up --stack $(STACK_NAME)
 
 up-ts:
-	@TS_IP="$$(tailscale ip -4 2>/dev/null | head -n1)"; \
-	if [ -z "$$TS_IP" ]; then echo "❌ Tailscale IPv4 not found"; exit 1; fi; \
-	BIND_IP="$$TS_IP" docker compose up -d --build
+	@uv run crapload swarm up --ts --stack $(STACK_NAME)
 
 down:
-	@docker compose down
+	@uv run crapload swarm down --stack $(STACK_NAME)
 
 logs:
-	@docker compose logs -f --tail=100
+	@docker service logs -f --tail=100 $(STACK_NAME)_server
 
 dev:
-	@docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+	@uv run crapload swarm up --dev --stack $(STACK_NAME)
+
+swarm-init:
+	@uv run crapload swarm init --stack $(STACK_NAME)
+
+swarm-join-cmd:
+	@uv run crapload swarm join-command --role worker
+
+swarm-status:
+	@uv run crapload swarm status
+
+scale:
+	@uv run crapload swarm scale $(REPLICAS)
+
+sync-secrets:
+	@uv run crapload swarm sync-secrets --env $(ENV)
 
 makemigrations:
 	@uv run crapload makemigrations
