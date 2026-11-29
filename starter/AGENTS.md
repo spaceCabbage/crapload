@@ -16,7 +16,8 @@ Always prefer `make` / `crapload` over raw `docker compose` or ad-hoc scripts:
 - `make pull-bugs` — Export captured bug reports, console/network errors, screenshots, and correlated server logs to `data/bugs_export/`.
 - `make status` / `make urls` — Inspect Compose container health, `/api/health`, and local/Tailscale URLs.
 - `make dev` — Run hot-reload server + Vite dev server.
-- `make makemigrations` / `make migrate` — Django-style schema diff & transactional SQL migrations.
+- `make makemigrations` / `make migrate` — Django-style DAG migrations (`OPERATIONS`, `showmigrations`, `sqlmigrate`, `squashmigrations`, `--check`, `--plan`, `--drift`).
+- `uv run crapload upgrade-client` — Refresh locally vendored `@crapload/client` or pin a GitHub Release tag (`--release v0.1.0`).
 - `make superuser` / `make seed` — Create admin user or run idempotent seeders.
 - `make test` / `make check` — Run pytest + ruff + prettier + vue-tsc checks.
 - `make deploy ENV=staging|production` — Pre-deploy DB snapshot, migrate, `/api/health` gate, rollback on failure.
@@ -33,7 +34,7 @@ uv run crapload logs --tail 100 --json
 Dev-only browser tools (disabled in production): `/dev/showcase`, `/dev/mailbox`, `/dev/logs`, `/dev/queries`.
 
 ## 4. Building Features (Golden Paths & Architectural Guardrails)
-1. **Keep Views Thin (`services.py`)**: Put multi-step domain mutations and side effects in `services.py` (see `starter/server/services.py`) so CBVs remain focused on auth, schemas, and responses.
+1. **Keep Views Thin (`services.py`) + Auto-DI (`crapload.di`)**: Put multi-step domain mutations and side effects in `services.py` (see `starter/server/services.py`). CBVs/`PageView`/`LiveView`/`@task` handlers automatically inject typed parameters (`Schema`, `User`, `Workspace`, `Settings`, `DatabasePool`, `Depends`/`Provide`); use `TestClient.override(...)` in tests.
 2. **Respect Slice Boundaries**: Vertical slices under `server/apps/<slice>/` may only cross-import another slice's public `services.py` or `schemas.py` (`uv run crapload doctor --json` enforces this).
 3. **Add/Update a Model**: Inherit from `crapload.orm.BaseModel` or `SoftDeleteModel` (auto ULID `id`, `created_at`, `updated_at`), then run `make makemigrations` and `make migrate`.
 4. **Expose Data (No Manual REST/Axios)**: Create a `ResourceView` or `ActionView` with explicit `permission_classes` (`IsAuthenticated`, `HasPermission(...)`, `HasGroup(...)`) and `throttle_classes`. Register routes explicitly and run `uv run crapload generate` so `@backend` types update.

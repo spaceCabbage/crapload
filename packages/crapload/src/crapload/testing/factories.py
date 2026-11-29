@@ -7,10 +7,10 @@ import itertools
 from collections.abc import AsyncGenerator, Callable
 from collections.abc import Sequence as SequenceType
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from crapload.db.dialect import quote_ident
-from crapload.db.pool import _active_tx_conn, _active_tx_depth
 from crapload.orm.fields import EmailField, Field, ForeignKey, JSONField, VectorField
 from crapload.orm.models import Model
 from crapload.utils.ulid import generate_ulid
@@ -260,15 +260,24 @@ class SeederRegistry:
 default_seeder_registry = SeederRegistry()
 
 
+_fallback_tx_conn: ContextVar[Any] = ContextVar("_crapload_fallback_tx_conn", default=None)
+_fallback_tx_depth: ContextVar[int] = ContextVar("_crapload_fallback_tx_depth", default=0)
+
+
 @asynccontextmanager
 async def ephemeral_db_transaction(pool: DatabasePool) -> AsyncGenerator[Any]:
     """Run a test block in an isolated transaction + savepoint and roll back on exit."""
-    existing = _active_tx_conn.get()
+    if hasattr(pool, "ephemeral_transaction"):
+        async with pool.ephemeral_transaction() as conn:
+            yield conn
+        return
+
+    existing = _fallback_tx_conn.get()
     if existing is not None:
-        depth = _active_tx_depth.get() + 1
+        depth = _fallback_tx_depth.get() + 1
         sp_name = quote_ident(f"_crapload_ephemeral_{depth}")
         await existing.execute(f"SAVEPOINT {sp_name}")
-        depth_token = _active_tx_depth.set(depth)
+        depth_token = _fallback_tx_depth.set(depth)
         try:
             yield existing
         finally:
@@ -277,15 +286,15 @@ async def ephemeral_db_transaction(pool: DatabasePool) -> AsyncGenerator[Any]:
                     await existing.execute(f"ROLLBACK TO SAVEPOINT {sp_name}")
                     await existing.execute(f"RELEASE SAVEPOINT {sp_name}")
             finally:
-                _active_tx_depth.reset(depth_token)
+                _fallback_tx_depth.reset(depth_token)
         return
 
     async with pool.acquire() as conn:
         await conn.execute("BEGIN")
         sp_name = quote_ident("_crapload_ephemeral_1")
         await conn.execute(f"SAVEPOINT {sp_name}")
-        conn_token = _active_tx_conn.set(conn)
-        depth_token = _active_tx_depth.set(1)
+        conn_token = _fallback_tx_conn.set(conn)
+        depth_token = _fallback_tx_depth.set(1)
         try:
             yield conn
         finally:
@@ -294,8 +303,8 @@ async def ephemeral_db_transaction(pool: DatabasePool) -> AsyncGenerator[Any]:
                     await conn.execute(f"ROLLBACK TO SAVEPOINT {sp_name}")
                     await conn.execute("ROLLBACK")
             finally:
-                _active_tx_depth.reset(depth_token)
-                _active_tx_conn.reset(conn_token)
+                _fallback_tx_depth.reset(depth_token)
+                _fallback_tx_conn.reset(conn_token)
 
 
 __all__ = [

@@ -9,6 +9,8 @@ import {
   EmptyState,
   Select,
   useHead,
+  useMutation,
+  useTransport,
 } from '@crapload/client'
 import { PhBug } from '@phosphor-icons/vue'
 
@@ -58,12 +60,13 @@ function severityColor(sev: string): 'error' | 'warning' | 'info' | 'secondary' 
   return 'secondary'
 }
 
+const transport = useTransport()
+
 async function refresh() {
   error.value = ''
   try {
-    const res = await fetch('/api/bugs')
-    const data = await res.json()
-    if (res.ok && Array.isArray(data.items)) {
+    const data = await transport.get<{ items?: BugRow[] }>('/api/bugs')
+    if (Array.isArray(data.items)) {
       items.value = data.items
     }
   } catch {
@@ -71,36 +74,18 @@ async function refresh() {
   }
 }
 
-function readCsrf(): string {
-  if (typeof document === 'undefined') return ''
-  for (const part of document.cookie.split(';')) {
-    const t = part.trim()
-    if (t.startsWith('csrftoken=')) return decodeURIComponent(t.slice(10))
-  }
-  return ''
-}
+const { mutateAsync: updateBugStatus } = useMutation<BugRow, { id: string; status: string }>(
+  ({ id, status }) => transport.patch<BugRow>(`/api/bugs/${id}`, { status }),
+)
 
 async function setStatus(id: string, status: string) {
   busyId.value = id
   error.value = ''
   try {
-    const csrf = readCsrf()
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-    if (csrf) headers['X-CSRF-Token'] = csrf
-    const res = await fetch(`/api/bugs/${id}`, {
-      method: 'PATCH',
-      credentials: 'same-origin',
-      headers,
-      body: JSON.stringify({ status }),
-    })
-    const updated = await res.json()
-    if (!res.ok) {
-      error.value = updated.error || 'Failed to update bug status'
-      return
-    }
+    const updated = await updateBugStatus({ id, status })
     items.value = items.value.map((b) => (b.id === id ? updated : b))
-  } catch {
-    error.value = 'Network error updating bug report'
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : 'Failed to update bug status'
   } finally {
     busyId.value = ''
   }

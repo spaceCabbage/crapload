@@ -11,8 +11,11 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.13"
 dependencies = [
+  "cryptography==50.0.2",
+  "httpx==0.29.0",
+  "psycopg-pool==3.3.3",
   "psycopg[binary]==3.3.9",
-  "uvicorn==0.55.0",
+  "uvicorn[standard]==0.55.0",
   "wsproto==1.3.2",
 ]
 
@@ -34,6 +37,10 @@ packages = ["packages/crapload/src/crapload"]
 "ops/deploy.sh" = "crapload/templates/ops/deploy.sh"
 "ops/backup.sh" = "crapload/templates/ops/backup.sh"
 "ops/swarm.sh" = "crapload/templates/ops/swarm.sh"
+"packages/crapload-client/package.json" = "crapload/templates/client_pkg/package.json"
+"packages/crapload-client/tsconfig.json" = "crapload/templates/client_pkg/tsconfig.json"
+"packages/crapload-client/vite.config.ts" = "crapload/templates/client_pkg/vite.config.ts"
+"packages/crapload-client/src" = "crapload/templates/client_pkg/src"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

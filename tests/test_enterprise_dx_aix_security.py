@@ -166,11 +166,11 @@ def test_crypto_aead_and_encrypted_field() -> None:
     secret = "0123456789abcdef0123456789abcdef"
     set_field_encryption_key(secret)
     token = encrypt_value("sk_secret_token_99", secret, salt="api_key")
-    assert token.startswith("enc$v1$")
+    assert token.startswith("enc$v2$")
     assert "sk_secret_token_99" not in token
     assert decrypt_value(token, secret, salt="api_key") == "sk_secret_token_99"
 
-    # Tampering fails constant-time MAC verification before decryption
+    # Tampering fails constant-time AEAD tag verification before decryption
     tampered = token[:-2] + ("AA" if token[-2:] != "AA" else "BB")
     with pytest.raises(SignatureError):
         decrypt_value(tampered, secret, salt="api_key")
@@ -180,7 +180,7 @@ def test_crypto_aead_and_encrypted_field() -> None:
 
     field = _VaultEntry._meta.fields["token_val"]
     cipher = field.to_db("my-api-secret")
-    assert isinstance(cipher, str) and cipher.startswith("enc$v1$")
+    assert isinstance(cipher, str) and cipher.startswith("enc$v2$")
     # Idempotent if already encrypted
     assert field.to_db(cipher) == cipher
     assert field.from_db(cipher) == "my-api-secret"
@@ -246,7 +246,7 @@ async def test_totp_2fa_and_account_lockout() -> None:
 
     # Verify stored TOTPDevice secret was encrypted at rest in DB
     stored_dev = db.tables[TOTPDevice._meta.table_name][0]
-    assert str(stored_dev["secret"]).startswith("enc$v1$")
+    assert str(stored_dev["secret"]).startswith("enc$v2$")
 
     verify_rec = await client.post(
         "/api/auth/totp/verify",

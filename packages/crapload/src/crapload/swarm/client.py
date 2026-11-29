@@ -1,12 +1,27 @@
-"""Pure-stdlib async client for the read-only Crapload Swarm Agent."""
+"""Async client for the read-only Crapload Swarm Agent built on ``httpx``."""
 
 from __future__ import annotations
 
 import asyncio
-import json
-import urllib.error
-import urllib.request
+import weakref
 from typing import Any
+
+import httpx
+
+_SWARM_LOOP_CLIENTS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _get_swarm_http_client() -> httpx.AsyncClient:
+    loop = asyncio.get_running_loop()
+    client = _SWARM_LOOP_CLIENTS.get(loop)
+    if client is None or client.is_closed:
+        client = httpx.AsyncClient(
+            limits=httpx.Limits(max_connections=20, max_keepalive_connections=5),
+        )
+        _SWARM_LOOP_CLIENTS[loop] = client
+    return client
 
 
 class SwarmClient:
@@ -18,12 +33,14 @@ class SwarmClient:
         *,
         token: str = "",
         timeout: float = 4.0,
+        http_client: httpx.AsyncClient | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.token = token
         self.timeout = timeout
+        self._http_client = http_client
 
-    def _fetch_sync(self, path: str) -> dict[str, Any]:
+    async def _fetch(self, path: str) -> dict[str, Any]:
         if not self.base_url:
             return {
                 "available": False,
@@ -37,25 +54,23 @@ class SwarmClient:
         headers = {"Accept": "application/json"}
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
-        req = urllib.request.Request(url, headers=headers, method="GET")
+        client = self._http_client or _get_swarm_http_client()
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                raw = resp.read().decode("utf-8")
-                parsed = json.loads(raw) if raw else {}
-                if isinstance(parsed, dict):
-                    parsed.setdefault("available", True)
-                    return parsed
-                return {"available": True, "data": parsed}
-        except urllib.error.HTTPError as exc:
-            body = exc.read().decode("utf-8", errors="replace")
-            return {
-                "available": False,
-                "swarm_active": False,
-                "error": f"Swarm agent returned HTTP {exc.code}: {body}",
-                "nodes": [],
-                "services": [],
-                "tasks": [],
-            }
+            resp = await client.get(url, headers=headers, timeout=self.timeout)
+            if resp.status_code >= 400:
+                return {
+                    "available": False,
+                    "swarm_active": False,
+                    "error": f"Swarm agent returned HTTP {resp.status_code}: {resp.text}",
+                    "nodes": [],
+                    "services": [],
+                    "tasks": [],
+                }
+            parsed = resp.json() if resp.content else {}
+            if isinstance(parsed, dict):
+                parsed.setdefault("available", True)
+                return parsed
+            return {"available": True, "data": parsed}
         except Exception as exc:
             return {
                 "available": False,
@@ -68,7 +83,7 @@ class SwarmClient:
 
     async def get_cluster_snapshot(self) -> dict[str, Any]:
         """Fetch the sanitized Swarm cluster, nodes, services, and tasks snapshot."""
-        return await asyncio.to_thread(self._fetch_sync, "/cluster")
+        return await self._fetch("/cluster")
 
 
 __all__ = ["SwarmClient"]

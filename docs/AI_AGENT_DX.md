@@ -17,7 +17,7 @@ Crapload separates framework maintenance rules from application development rule
 
 | File | Audience | Purpose |
 |---|---|---|
-| `AGENTS.md` (repo root) | Framework contributors | Enforces the 3-dep budget, acyclic package boundaries, clean-room MIT rules, and `make check`. |
+| `AGENTS.md` (repo root) | Framework contributors | Enforces the 6-dep budget, acyclic package boundaries, clean-room MIT rules, and `make check`. |
 | `AGENTS.md.tmpl` -> `<app>/AGENTS.md` | App developers & agents | Gives immediate orientation on `routes.py`, `BaseModel`, `ResourceView`, `PageView`, `@crapload/client`, and `Makefile` workflows. |
 
 Both files are strictly bounded under **24,000 bytes** (`test "$(wc -c < AGENTS.md)" -lt 24000` in `make check` and `.githooks/pre-commit`) so context windows never truncate project rules.

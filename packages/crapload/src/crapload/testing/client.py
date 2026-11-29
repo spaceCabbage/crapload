@@ -97,6 +97,10 @@ class TestClient:
         """Clear all cookies from the client's persistent cookie jar."""
         self._cookies.clear()
 
+    def override(self, interface: Any, provider: Any, *, scope: str = "request") -> Any:
+        """Temporarily override a DI dependency on ``self.app.di`` during tests."""
+        return self.app.di.override(interface, provider, scope=scope)
+
     async def __aenter__(self) -> TestClient:
         self._lifespan_in = asyncio.Queue()
         self._lifespan_out = asyncio.Queue()

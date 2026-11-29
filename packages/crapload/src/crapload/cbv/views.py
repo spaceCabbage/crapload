@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 from crapload.cbv.permissions import BasePermission, IsAuthenticated, check_permissions
 from crapload.cbv.schema import Schema, _get_schema_fields, serialize_model
 from crapload.cbv.throttling import ScopedRateThrottle
+from crapload.di import compile_callable, resolve_and_call
 from crapload.http.exceptions import BadRequestError, MethodNotAllowedError, NotFoundError
 from crapload.http.response import JSONResponse, Response
 from crapload.orm.queryset import DoesNotExist, MultipleObjectsReturned
@@ -143,9 +144,28 @@ class APIView:
             if handler is None:
                 raise MethodNotAllowedError(allowed_methods=instance.allowed_methods())
 
-            result = handler(request, **instance.kwargs)
-            if inspect.isawaitable(result):
-                result = await result
+            app = getattr(request, "app", None)
+            di = getattr(app, "di", None)
+            method_fn = getattr(type(instance), handler.__name__, handler)
+            compiled = compile_callable(
+                method_fn,
+                skip_self=True,
+                owner_type=type(instance),
+                known_types=getattr(di, "_known_types_by_name", None),
+            )
+            if compiled.uses_di:
+                result = await resolve_and_call(
+                    handler,
+                    container=di,
+                    request=request,
+                    app=app,
+                    extra_kwargs=instance.kwargs,
+                    bound_self=instance,
+                )
+            else:
+                result = handler(request, **instance.kwargs)
+                if inspect.isawaitable(result):
+                    result = await result
             return _wrap_response(result)
 
         view.view_class = cls  # type: ignore[attr-defined]

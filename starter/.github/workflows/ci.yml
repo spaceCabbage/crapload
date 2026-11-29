@@ -74,6 +74,7 @@ jobs:
           --health-retries=10
 
     env:
+      CRAPLOAD_INTEGRATION: "1"
       ENVIRONMENT: development
       POSTGRES_HOST: 127.0.0.1
       POSTGRES_PORT: "5432"

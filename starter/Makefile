@@ -72,7 +72,7 @@ help:
 
 _init_data_dirs:
 	@mkdir -p data/logs data/mediafiles data/staticfiles data/caddy_data data/caddy_config data/backups data/bugs
-	@chmod 777 data/logs data/mediafiles data/staticfiles data/caddy_data data/caddy_config data/backups data/bugs 2>/dev/null || true
+	@chmod 750 data/logs data/mediafiles data/staticfiles data/caddy_data data/caddy_config data/backups data/bugs 2>/dev/null || true
 
 setup: _init_data_dirs
 	@python3 -c 'import pathlib, re, secrets; \

@@ -490,7 +490,7 @@ class EncryptedField(Field):
         if value is None:
             return None
         text = str(value)
-        if text == "" or text.startswith("enc$v1$"):
+        if text == "" or text.startswith(("enc$v1$", "enc$v2$")):
             return text
         from crapload.utils.crypto import encrypt_value
 
@@ -499,7 +499,7 @@ class EncryptedField(Field):
     def from_db(self, value: Any) -> Any:
         if value is None:
             return None
-        if isinstance(value, str) and value.startswith("enc$v1$"):
+        if isinstance(value, str) and value.startswith(("enc$v1$", "enc$v2$")):
             import os
 
             from crapload.utils.crypto import decrypt_value

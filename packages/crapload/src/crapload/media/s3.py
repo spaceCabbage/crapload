@@ -1,17 +1,15 @@
-"""Pure-Python AWS Signature Version 4 S3-compatible object storage client (S3/R2/B2/MinIO)."""
+"""AWS Signature Version 4 S3-compatible object storage client (S3/R2/B2/MinIO)."""
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import hmac
-import urllib.error
-import urllib.request
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote, urlparse
 
+from crapload.http.client import get_shared_http_client
 from crapload.media.storage import MediaValidationError, sanitize_filename
 from crapload.orm.fields import utc_now
 from crapload.utils.crypto import sha256_hex
@@ -225,7 +223,7 @@ class S3Storage:
 
         return f"{self._scheme}://{self._host}{canonical_uri}?{canonical_qs}&X-Amz-Signature={signature}"
 
-    def _request_sync(
+    async def _request(
         self,
         *,
         method: str,
@@ -241,25 +239,22 @@ class S3Storage:
             payload_hash=payload_hash,
             extra_headers=extra_headers,
         )
-        req = urllib.request.Request(
+        client = get_shared_http_client()
+        resp = await client.request(
+            method.upper(),
             url,
-            data=data,
+            content=data,
             headers=signed_headers,
-            method=method.upper(),
+            timeout=self.timeout,
         )
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                status = getattr(resp, "status", 200)
-                resp_headers = {str(k).lower(): str(v) for k, v in resp.headers.items()}
-                raw = resp.read()
-                return int(status), resp_headers, raw
-        except urllib.error.HTTPError as exc:
-            err_body = exc.read().decode("utf-8", errors="replace") if exc.fp else ""
-            if exc.code == 404 and method.upper() in {"GET", "DELETE"}:
-                raise FileNotFoundError(f"S3 object not found: {key!r}") from exc
+        if resp.status_code >= 400:
+            if resp.status_code == 404 and method.upper() in {"GET", "DELETE"}:
+                raise FileNotFoundError(f"S3 object not found: {key!r}")
             raise RuntimeError(
-                f"S3 {method} {key!r} failed with HTTP {exc.code}: {err_body}"
-            ) from exc
+                f"S3 {method} {key!r} failed with HTTP {resp.status_code}: {resp.text}"
+            )
+        resp_headers = {str(k).lower(): str(v) for k, v in resp.headers.items()}
+        return int(resp.status_code), resp_headers, resp.content
 
     async def put_object(
         self,
@@ -270,8 +265,7 @@ class S3Storage:
     ) -> dict[str, Any]:
         """Upload ``data`` to S3/R2/B2/MinIO at ``key`` using SigV4."""
         raw = bytes(data)
-        status, resp_headers, _ = await asyncio.to_thread(
-            self._request_sync,
+        status, resp_headers, _ = await self._request(
             method="PUT",
             key=key,
             data=raw,
@@ -289,13 +283,13 @@ class S3Storage:
 
     async def get_object(self, key: str) -> bytes:
         """Download object bytes from ``key`` using SigV4."""
-        _, _, raw = await asyncio.to_thread(self._request_sync, method="GET", key=key)
+        _, _, raw = await self._request(method="GET", key=key)
         return raw
 
     async def delete_object(self, key: str) -> bool:
         """Delete object ``key`` using SigV4."""
         try:
-            status, _, _ = await asyncio.to_thread(self._request_sync, method="DELETE", key=key)
+            status, _, _ = await self._request(method="DELETE", key=key)
         except FileNotFoundError:
             return False
         return status in {200, 202, 204}

@@ -1,15 +1,15 @@
-"""Pure-stdlib email message, backends (Console, Mailbox, Resend, SMTP), and dispatcher."""
+"""Email message, backends (Console, Mailbox, Resend via ``httpx``, SMTP), and dispatcher."""
 
 from __future__ import annotations
 
 import asyncio
 import json
 import smtplib
-import urllib.error
-import urllib.request
 from dataclasses import asdict, dataclass, field
 from email.message import EmailMessage as StdlibEmailMessage
 from typing import TYPE_CHECKING, Any
+
+import httpx
 
 from crapload.auth.sessions import _resolve_default_db_or_none
 from crapload.config import Settings
@@ -19,6 +19,7 @@ from crapload.email.mailbox import (
     StoredEmail,
     default_mailbox_store,
 )
+from crapload.http.client import get_shared_http_client
 from crapload.jobs.queue import JobQueue, TaskRegistry, default_task_registry
 from crapload.logging import get_logger
 from crapload.orm.fields import utc_now
@@ -160,38 +161,35 @@ class MailboxEmailBackend(BaseEmailBackend):
         return {"backend": "mailbox", "id": record_id, "to": list(message.to)}
 
 
-def _resend_post_sync(
+async def _resend_post(
     api_url: str,
     api_key: str,
     payload: dict[str, Any],
     timeout: float,
+    *,
+    client: httpx.AsyncClient | None = None,
 ) -> dict[str, Any]:
     body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
-    req = urllib.request.Request(
+    active_client = client or get_shared_http_client()
+    resp = await active_client.post(
         api_url,
-        data=body,
+        content=body,
         headers={
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
             "Accept": "application/json",
             "User-Agent": "crapload-email/1.0",
         },
-        method="POST",
+        timeout=timeout,
     )
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read()
-            status = getattr(resp, "status", 200)
-    except urllib.error.HTTPError as exc:
-        err_body = exc.read().decode("utf-8", errors="replace") if exc.fp else ""
-        raise RuntimeError(f"Resend API error HTTP {exc.code}: {err_body}") from exc
-
-    parsed = json.loads(raw.decode("utf-8")) if raw else {}
-    return {"backend": "resend", "status": int(status), "response": parsed}
+    if resp.status_code >= 400:
+        raise RuntimeError(f"Resend API error HTTP {resp.status_code}: {resp.text}")
+    parsed = resp.json() if resp.content else {}
+    return {"backend": "resend", "status": int(resp.status_code), "response": parsed}
 
 
 class ResendEmailBackend(BaseEmailBackend):
-    """Production email backend calling Resend REST API via pure stdlib ``urllib.request``."""
+    """Production email backend calling Resend REST API via pooled ``httpx``."""
 
     def __init__(
         self,
@@ -200,6 +198,7 @@ class ResendEmailBackend(BaseEmailBackend):
         default_from: str = "noreply@localhost",
         api_url: str = "https://api.resend.com/emails",
         timeout: float = 10.0,
+        http_client: httpx.AsyncClient | None = None,
     ) -> None:
         if not api_key:
             raise ValueError("ResendEmailBackend requires a non-empty api_key")
@@ -207,6 +206,7 @@ class ResendEmailBackend(BaseEmailBackend):
         self.default_from = default_from
         self.api_url = api_url
         self.timeout = float(timeout)
+        self._http_client = http_client
 
     async def send(self, message: EmailMessage) -> dict[str, Any]:
         if not message.to:
@@ -225,12 +225,12 @@ class ResendEmailBackend(BaseEmailBackend):
         if message.headers:
             payload["headers"] = dict(message.headers)
 
-        return await asyncio.to_thread(
-            _resend_post_sync,
+        return await _resend_post(
             self.api_url,
             self.api_key,
             payload,
             self.timeout,
+            client=self._http_client,
         )
 
 

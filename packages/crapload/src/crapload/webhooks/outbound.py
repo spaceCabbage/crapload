@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import hmac
 import inspect
@@ -10,13 +9,14 @@ import ipaddress
 import json
 import socket
 import time
-import urllib.error
-import urllib.request
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
+import httpx
+
+from crapload.http.client import get_shared_http_client
 from crapload.logging import get_logger
 from crapload.orm.fields import utc_now
 from crapload.orm.queryset import get_default_db
@@ -130,20 +130,22 @@ def sign_webhook_payload(
     return header_name, f"t={ts},v1={digest}"
 
 
-def _urllib_post(
+async def _httpx_post(
     url: str,
     body_bytes: bytes,
     headers: dict[str, str],
     timeout: float,
+    *,
+    client: httpx.AsyncClient | None = None,
 ) -> tuple[int, str]:
-    req = urllib.request.Request(url, data=body_bytes, headers=headers, method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
-            raw = resp.read(4096)
-            return int(resp.status), raw.decode("utf-8", errors="replace")
-    except urllib.error.HTTPError as exc:
-        raw = exc.read(4096) if exc.fp is not None else b""
-        return int(exc.code), raw.decode("utf-8", errors="replace")
+    active_client = client or get_shared_http_client()
+    resp = await active_client.post(
+        url,
+        content=body_bytes,
+        headers=headers,
+        timeout=timeout,
+    )
+    return int(resp.status_code), resp.text[:4096]
 
 
 class OutboundWebhookService:
@@ -157,12 +159,14 @@ class OutboundWebhookService:
         timeout_seconds: float = 10.0,
         header_name: str = "X-Webhook-Signature",
         transport: OutboundTransport | None = None,
+        http_client: httpx.AsyncClient | None = None,
     ) -> None:
         self.retry_delays = tuple(int(d) for d in retry_delays)
         self.allow_private = allow_private
         self.timeout_seconds = float(timeout_seconds)
         self.header_name = header_name
         self._transport = transport
+        self._http_client = http_client
 
     def next_retry_delay(self, attempts: int) -> int | None:
         """Return backoff delay in seconds for ``attempts`` (>= 1), or None when exhausted."""
@@ -183,7 +187,13 @@ class OutboundWebhookService:
                 result = await result
             status_code, body = result
             return int(status_code), str(body)
-        return await asyncio.to_thread(_urllib_post, url, body_bytes, headers, self.timeout_seconds)
+        return await _httpx_post(
+            url,
+            body_bytes,
+            headers,
+            self.timeout_seconds,
+            client=self._http_client,
+        )
 
     async def deliver_to_endpoint(
         self,

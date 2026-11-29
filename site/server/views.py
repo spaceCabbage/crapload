@@ -59,7 +59,7 @@ def _build_home_markdown(docs: list[DocPage]) -> str:
     )
     return f"""# Crapload v{VERSION} — The fullstack framework that ages well.
 
-> Clean-room MIT async Python 3.13+ & Vue 3 fullstack framework built on just 3 Python runtime dependencies (`psycopg[binary]`, `uvicorn`, `wsproto`) and zero JS framework bloat.
+> Clean-room MIT async Python 3.13+ & Vue 3 fullstack framework built on just 6 Python runtime dependencies (`psycopg[binary]`, `psycopg-pool`, `uvicorn[standard]`, `wsproto`, `cryptography`, `httpx`) and zero JS framework bloat.
 
 ## Quickstart (Directly From GitHub)
 
@@ -231,7 +231,7 @@ class LlmsTxtView(APIView):
         )
         content = f"""# Crapload
 
-> Minimal-dependency, clean-room MIT async Python 3.13+ and Vue 3 fullstack framework built on 3 Python runtime dependencies (`psycopg[binary]`, `uvicorn`, `wsproto`), Valkey 8, PostgreSQL 17, and Caddy 2.
+> Minimal-dependency, clean-room MIT async Python 3.13+ and Vue 3 fullstack framework built on 6 Python runtime dependencies (`psycopg[binary]`, `psycopg-pool`, `uvicorn[standard]`, `wsproto`, `cryptography`, `httpx`), Valkey 8, PostgreSQL 17, and Caddy 2.
 
 ## Documentation
 
@@ -252,7 +252,7 @@ class LlmsTxtView(APIView):
 
 ## Architectural Invariants
 
-- Python dependencies stay strictly at 3 exact-pinned packages (`psycopg[binary]`, `uvicorn`, `wsproto`); everything else uses Python 3.13+ stdlib.
+- Python dependencies stay strictly at 6 exact-pinned packages (`psycopg[binary]`, `psycopg-pool`, `uvicorn[standard]`, `wsproto`, `cryptography`, `httpx`); everything else uses Python 3.13+ stdlib.
 - Frontend stays strictly minimal (`vue`, `@phosphor-icons/vue`, `tailwindcss`, `vite`, `@crapload/client`); no Axios, Pinia, Vue Router, or TanStack Query.
 - All host ports are `.env`-overridable (`BIND_IP`, `SERVER_PORT`, `CLIENT_PORT`, `SSR_PORT`, `POSTGRES_HOST_PORT`, `REDIS_HOST_PORT`, `CADDY_HTTP_PORT`, `CADDY_HTTPS_PORT`); never bind Postgres or Valkey to `0.0.0.0`.
 """

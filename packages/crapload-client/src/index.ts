@@ -4,6 +4,7 @@ export {
   createTransport,
   getDefaultTransport,
   setDefaultTransport,
+  useTransport,
   type ConnectionState,
   type RpcOptions,
   type TransportOptions,

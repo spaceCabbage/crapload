@@ -445,6 +445,106 @@ export class CraploadTransport {
     return body as TResult
   }
 
+  async httpRequest<TResult = unknown>(
+    method: string,
+    url: string,
+    data?: unknown,
+    options: RpcOptions = {},
+  ): Promise<TResult> {
+    if (!this._fetch) {
+      throw new CraploadTransportError('Fetch API is not available', {
+        status: 500,
+        code: 'no_fetch',
+      })
+    }
+
+    const upperMethod = method.toUpperCase()
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      ...(options.headers ?? {}),
+    }
+
+    if (upperMethod !== 'GET' && upperMethod !== 'HEAD' && upperMethod !== 'OPTIONS') {
+      const csrfToken = readCsrfToken(this.csrfCookieName)
+      if (csrfToken) {
+        headers[this.csrfHeaderName] = csrfToken
+      }
+    }
+
+    if (options.idempotencyKey) {
+      headers['Idempotency-Key'] = options.idempotencyKey
+    }
+
+    let body: BodyInit | undefined
+    if (data !== undefined && upperMethod !== 'GET' && upperMethod !== 'HEAD') {
+      if (typeof FormData !== 'undefined' && data instanceof FormData) {
+        body = data
+      } else if (typeof data === 'string') {
+        headers['Content-Type'] = headers['Content-Type'] ?? 'application/json'
+        body = data
+      } else {
+        headers['Content-Type'] = headers['Content-Type'] ?? 'application/json'
+        body = JSON.stringify(data)
+      }
+    }
+
+    const response = await this._fetch(url, {
+      method: upperMethod,
+      credentials: 'same-origin',
+      headers,
+      signal: options.signal,
+      body,
+    })
+
+    const contentType = response.headers.get('content-type') ?? ''
+    const isJson = contentType.includes('application/json')
+    const parsed = isJson ? await response.json() : await response.text()
+
+    if (!response.ok) {
+      const errObj =
+        typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : null
+      const message =
+        (errObj?.error as string | undefined) ??
+        (errObj?.message as string | undefined) ??
+        `HTTP error (${response.status})`
+      throw new CraploadTransportError(message, {
+        status: response.status,
+        code: (errObj?.code as string | undefined) ?? 'http_error',
+        details: errObj?.details ?? parsed,
+      })
+    }
+
+    return parsed as TResult
+  }
+
+  get<TResult = unknown>(url: string, options: RpcOptions = {}): Promise<TResult> {
+    return this.httpRequest<TResult>('GET', url, undefined, options)
+  }
+
+  post<TResult = unknown>(url: string, data?: unknown, options: RpcOptions = {}): Promise<TResult> {
+    return this.httpRequest<TResult>('POST', url, data, options)
+  }
+
+  patch<TResult = unknown>(
+    url: string,
+    data?: unknown,
+    options: RpcOptions = {},
+  ): Promise<TResult> {
+    return this.httpRequest<TResult>('PATCH', url, data, options)
+  }
+
+  put<TResult = unknown>(url: string, data?: unknown, options: RpcOptions = {}): Promise<TResult> {
+    return this.httpRequest<TResult>('PUT', url, data, options)
+  }
+
+  delete<TResult = unknown>(
+    url: string,
+    data?: unknown,
+    options: RpcOptions = {},
+  ): Promise<TResult> {
+    return this.httpRequest<TResult>('DELETE', url, data, options)
+  }
+
   subscribe(channel: string, listener: ChannelListener): () => void {
     let listeners = this.channelListeners.get(channel)
     const isFirst = !listeners || listeners.size === 0
@@ -715,4 +815,8 @@ export function getDefaultTransport(): CraploadTransport {
     defaultTransport = new CraploadTransport({ autoConnect: isBrowser() })
   }
   return defaultTransport
+}
+
+export function useTransport(): CraploadTransport {
+  return getDefaultTransport()
 }

@@ -13,8 +13,8 @@ Crapload is a clean-room MIT-licensed async Python 3.13+ and Vue 3 fullstack fra
 ## Design Philosophy ("Ages Well")
 
 - **Boring, explicit primitives**: Explicit `Router` wiring, explicit SQL migrations (`UP_SQL` / `DOWN_SQL`), explicit permission classes, and typed dataclass `Schema` validation. No hidden magic or implicit filesystem route guessing.
-- **Minimal, exact-pinned dependency surface**: Every runtime package is pinned with `==`. Nothing outside the three core Python packages and minimal Vue/Vite toolchain is allowed into the dependency tree.
-- **Standard library first**: Configuration, structured logging, `scrypt`/HMAC cryptography, ULIDs, signals, schema validation, ORM, migrations, HTTP routing, RESP2/RESP3 Valkey/Redis networking, S3 SigV4, Stripe HTTP client, AI streaming SSE parser, and WebAuthn/CBOR are implemented in pure Python 3.13+ stdlib.
+- **Minimal, exact-pinned dependency surface**: Every runtime package is pinned with `==`. Nothing outside the six core Python packages and minimal Vue/Vite toolchain is allowed into the dependency tree.
+- **Standard library first**: Configuration, structured logging, `scrypt`/HMAC crypto, ULIDs, signals, schema validation, ORM, migrations, HTTP routing, RESP2/RESP3 Valkey/Redis networking, S3 SigV4, Stripe REST client, AI SSE parsing, and WebAuthn CBOR/COSE are implemented in pure Python 3.13+ stdlib.
 - **Single-protocol clarity**: HTTP handles SSR HTML shell delivery, health checks, Prometheus `/metrics`, OpenAPI 3.1, and REST/CSRF boundaries; a multiplexed RFC 6455 WebSocket channel (`/ws`) carries reactive RPC queries, mutations, presence, live cache invalidations, and `LiveView` updates, with automatic HTTP fallback.
 - **Clean-room MIT**: All framework, client, UI kit, ops, starter, and showcase code is authored cleanly from scratch under MIT, paired with BSD-3-Clause **Valkey 8**, PostgreSQL 17, and Caddy 2.
 - **Zero hardcoded ports**: `BIND_IP`, `SERVER_PORT`, `CLIENT_PORT`, `SSR_PORT`, `POSTGRES_HOST_PORT`, `REDIS_HOST_PORT`, `CADDY_HTTP_PORT`, and `CADDY_HTTPS_PORT` are 100% `.env`-overridable.
@@ -39,15 +39,18 @@ flowchart LR
 
 ## Runtime Dependency Budget
 
-### Python Backend (Strictly 3 Exact-Pinned Packages)
+### Python Backend (Strictly 6 Exact-Pinned Packages)
 
 | Package | Version | License | Isolation Boundary |
 |---|---|---|---|
 | `psycopg[binary]` | `3.3.9` | LGPL-3.0 | Dynamically imported solely inside `crapload.db.pool` |
-| `uvicorn` | `0.55.0` | BSD-3-Clause | Imported solely when launching the ASGI server |
+| `psycopg-pool` | `3.3.3` | LGPL-3.0 | Imported solely inside `crapload.db.pool` |
+| `uvicorn[standard]` | `0.55.0` | BSD-3-Clause | Imported solely when launching the ASGI server (`uvloop` + `httptools`) |
 | `wsproto` | `1.3.2` | MIT | Imported solely inside `crapload.ws` WebSocket transport |
+| `cryptography` | `50.0.2` | Apache-2.0 / BSD-3-Clause | Imported solely inside `crapload.utils.crypto`, `auth.passkeys`, and `pwa.push` |
+| `httpx` | `0.29.0` | BSD-3-Clause | Pooled async HTTP client (forbidden in core `utils`/`config`/`db`/`redis`/`orm`/`migrate`) |
 
-Everything else—`.env` parsing, rotating JSONL logging, `scrypt` password hashing, HMAC signing, ULID generation, async RESP2/RESP3 Valkey/Redis client, ORM, schema differ, HTTP/CSRF/Idempotency middleware, class-based views, Passkeys/WebAuthn, S3 SigV4, Stripe Billing, AI streaming clients, and ASGI `TestClient`—uses Python 3.13+ stdlib exclusively.
+Everything else—`.env` parsing, rotating JSONL logging, `scrypt` password hashing, HMAC signing, ULID generation, async RESP2/RESP3 Valkey/Redis client, ORM, schema differ, HTTP/CSRF/Idempotency middleware, class-based views, Passkeys/WebAuthn CBOR/COSE, S3 SigV4, Stripe Billing, AI clients, and ASGI `TestClient`—uses Python 3.13+ stdlib exclusively.
 
 ### Frontend & SSR Toolchain
 

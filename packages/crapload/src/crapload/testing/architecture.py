@@ -16,14 +16,12 @@ BANNED_THIRD_PARTY_MODULES: frozenset[str] = frozenset(
         "loguru",
         "dotenv",
         "sqlalchemy",
-        "psycopg_pool",
         "stripe",
         "openai",
         "anthropic",
         "boto3",
         "botocore",
         "requests",
-        "httpx",
         "aiohttp",
         "celery",
         "jinja2",
@@ -32,7 +30,19 @@ BANNED_THIRD_PARTY_MODULES: frozenset[str] = frozenset(
 
 _FORBIDDEN_LAYER_IMPORTS: dict[str, frozenset[str]] = {
     "version": frozenset(
-        {"utils", "config", "logging", "signals", "modules", "db", "redis", "orm", "http", "cbv"}
+        {
+            "utils",
+            "config",
+            "logging",
+            "signals",
+            "modules",
+            "db",
+            "redis",
+            "orm",
+            "http",
+            "cbv",
+            "di",
+        }
     ),
     "utils": frozenset(
         {
@@ -45,6 +55,7 @@ _FORBIDDEN_LAYER_IMPORTS: dict[str, frozenset[str]] = {
             "orm",
             "http",
             "cbv",
+            "di",
             "swarm",
             "cache",
             "seo",
@@ -62,6 +73,7 @@ _FORBIDDEN_LAYER_IMPORTS: dict[str, frozenset[str]] = {
             "orm",
             "http",
             "cbv",
+            "di",
             "swarm",
             "cache",
             "seo",
@@ -70,12 +82,12 @@ _FORBIDDEN_LAYER_IMPORTS: dict[str, frozenset[str]] = {
         }
     ),
     "logging": frozenset(
-        {"db", "redis", "orm", "http", "cbv", "swarm", "cache", "seo", "analytics"}
+        {"db", "redis", "orm", "http", "cbv", "di", "swarm", "cache", "seo", "analytics"}
     ),
     "signals": frozenset(
-        {"db", "redis", "orm", "http", "cbv", "swarm", "cache", "seo", "analytics"}
+        {"db", "redis", "orm", "http", "cbv", "di", "swarm", "cache", "seo", "analytics"}
     ),
-    "modules": frozenset({"orm", "http", "cbv", "swarm", "cache", "seo", "analytics"}),
+    "modules": frozenset({"orm", "http", "cbv", "di", "swarm", "cache", "seo", "analytics"}),
     "db": frozenset(
         {
             "orm",
@@ -83,6 +95,7 @@ _FORBIDDEN_LAYER_IMPORTS: dict[str, frozenset[str]] = {
             "rbac",
             "http",
             "cbv",
+            "di",
             "admin",
             "billing",
             "swarm",
@@ -98,6 +111,7 @@ _FORBIDDEN_LAYER_IMPORTS: dict[str, frozenset[str]] = {
             "rbac",
             "http",
             "cbv",
+            "di",
             "admin",
             "billing",
             "swarm",
@@ -107,7 +121,19 @@ _FORBIDDEN_LAYER_IMPORTS: dict[str, frozenset[str]] = {
         }
     ),
     "orm": frozenset(
-        {"migrate", "rbac", "http", "cbv", "admin", "billing", "swarm", "cache", "seo", "bugs"}
+        {
+            "migrate",
+            "rbac",
+            "http",
+            "cbv",
+            "di",
+            "admin",
+            "billing",
+            "swarm",
+            "cache",
+            "seo",
+            "bugs",
+        }
     ),
     "swarm": frozenset({"orm", "migrate", "rbac", "http", "cbv", "admin", "billing", "bugs"}),
     "cache": frozenset({"orm", "migrate", "rbac", "http", "cbv", "admin", "billing", "bugs"}),
@@ -148,7 +174,7 @@ def _collect_runtime_imports(tree: ast.AST, parent_is_tc: bool = False) -> list[
 
 
 def check_framework_layer_boundaries(pkg_root: Path | str) -> list[str]:
-    """Verify strict 3-dep discipline and core acyclic layer ordering via stdlib ``ast``."""
+    """Verify strict 6-dep discipline and core acyclic layer ordering via stdlib ``ast``."""
     root = Path(pkg_root).resolve()
     violations: list[str] = []
     if not root.is_dir():
@@ -174,9 +200,32 @@ def check_framework_layer_boundaries(pkg_root: Path | str) -> list[str]:
                     f"{rel_posix}:{lineno}: banned third-party import {mod!r} violates stdlib-only core"
                 )
 
-            if top_mod == "psycopg" and rel_posix != "db/pool.py":
+            if top_mod in {"psycopg", "psycopg_pool"} and rel_posix != "db/pool.py":
                 violations.append(
-                    f"{rel_posix}:{lineno}: 'psycopg' may only be imported inside db/pool.py"
+                    f"{rel_posix}:{lineno}: '{top_mod}' may only be imported inside db/pool.py"
+                )
+            if top_mod == "cryptography" and rel_posix not in {
+                "utils/crypto.py",
+                "auth/passkeys.py",
+                "pwa/push.py",
+            }:
+                violations.append(
+                    f"{rel_posix}:{lineno}: 'cryptography' may only be imported inside utils/crypto.py, auth/passkeys.py, or pwa/push.py"
+                )
+            if top_mod == "httpx" and top_layer in {
+                "version",
+                "utils",
+                "config",
+                "logging",
+                "signals",
+                "modules",
+                "db",
+                "redis",
+                "orm",
+                "migrate",
+            }:
+                violations.append(
+                    f"{rel_posix}:{lineno}: 'httpx' must not be imported in core layer {top_layer!r}"
                 )
             if top_mod == "uvicorn" and not (
                 rel_posix in {"cli.py", "cli/__init__.py"} or rel.parts[0] == "http"

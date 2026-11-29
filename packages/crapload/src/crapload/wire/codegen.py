@@ -17,6 +17,7 @@ from crapload.cbv.views import (
     ResourceView,
     RetrieveUpdateDestroyView,
 )
+from crapload.di import compile_callable
 from crapload.http.router import Route, Router
 
 _SKIP_ROUTES = frozenset(
@@ -218,6 +219,14 @@ def generate_backend_ts(
         bucket = resources.setdefault(res_key, {})
 
         input_schema = getattr(view_class, "input_schema", None)
+        if input_schema is None:
+            for m_name in ("post", "put", "patch"):
+                m_fn = getattr(view_class, m_name, None)
+                if callable(m_fn):
+                    compiled_m = compile_callable(m_fn, skip_self=True, owner_type=view_class)
+                    if compiled_m.body_schema is not None:
+                        input_schema = compiled_m.body_schema
+                        break
         output_schema = getattr(view_class, "output_schema", None)
 
         in_type = "Record<string, unknown>"

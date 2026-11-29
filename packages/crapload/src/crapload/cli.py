@@ -26,13 +26,14 @@ from crapload.config import ConfigError, Settings
 from crapload.db.pool import DatabasePool
 from crapload.docker import DockerError, DockerRunner
 from crapload.migrate.diff import diff_schemas
+from crapload.migrate.graph import MigrationConflictError, MigrationGraph
 from crapload.migrate.runner import (
-    _discover_migrations,
-    _load_migration_module,
-    applied_migrations,
+    check_schema_drift,
     makemigrations,
     migrate,
     rollback,
+    showmigrations,
+    sqlmigrate,
 )
 from crapload.migrate.schema import introspect_models, load_snapshot
 from crapload.orm.models import ModelRegistry
@@ -44,6 +45,7 @@ from crapload.scaffold import (
     scaffold_app,
     scaffold_project,
     scaffold_resource,
+    upgrade_client_package,
 )
 from crapload.testing.architecture import (
     check_app_slice_boundaries,
@@ -279,7 +281,7 @@ def _run_doctor(project_dir: Path | str = ".") -> dict[str, Any]:
         }
     )
 
-    for pkg in ("psycopg", "uvicorn", "wsproto"):
+    for pkg in ("psycopg", "psycopg_pool", "uvicorn", "wsproto", "cryptography", "httpx"):
         found = importlib.util.find_spec(pkg) is not None
         if not found:
             ok = False
@@ -401,7 +403,7 @@ def _run_doctor(project_dir: Path | str = ".") -> dict[str, Any]:
             "detail": (
                 f"{len(fw_violations)} boundary violation(s): {fw_violations[0]}"
                 if fw_violations
-                else "3-dep budget and core acyclic layers clean"
+                else "6-dep budget and core acyclic layers clean"
             ),
             "required": True,
         }
@@ -620,7 +622,19 @@ def _cmd_migrations(args: argparse.Namespace) -> int:
             print(op.to_sql())
         return 0
 
-    created = makemigrations(None, mig_dir, name=args.name)
+    try:
+        created = makemigrations(
+            None,
+            mig_dir,
+            name=args.name,
+            empty=getattr(args, "empty", False),
+            check=getattr(args, "check", False),
+            merge=getattr(args, "merge", False),
+        )
+    except MigrationConflictError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
     if created is None:
         print("No schema changes detected.")
     else:
@@ -628,25 +642,46 @@ def _cmd_migrations(args: argparse.Namespace) -> int:
     return 0
 
 
-async def _run_migrate(settings: Settings, mig_dir: Path, *, fake: bool) -> list[str]:
+async def _run_migrate(
+    settings: Settings,
+    mig_dir: Path,
+    *,
+    target: str | None = None,
+    fake: bool = False,
+    fake_initial: bool = False,
+    plan: bool = False,
+    lock_timeout_ms: int = 5000,
+) -> list[str]:
     pool = DatabasePool(settings.postgres_dsn, min_size=1, max_size=2)
     await pool.open()
     try:
-        if fake:
-            applied = set(await applied_migrations(pool))
-            discovered = _discover_migrations(mig_dir)
-            faked: list[str] = []
-            for _, mig_id, path in discovered:
-                if mig_id in applied:
-                    continue
-                _load_migration_module(path)
-                await pool.execute(
-                    'INSERT INTO "_crapload_migrations" ("id") VALUES (%s)',
-                    [mig_id],
-                )
-                faked.append(mig_id)
-            return faked
-        return await migrate(pool, mig_dir)
+        return await migrate(
+            pool,
+            mig_dir,
+            target=target,
+            fake=fake,
+            fake_initial=fake_initial,
+            plan=plan,
+            lock_timeout_ms=lock_timeout_ms,
+        )
+    finally:
+        await pool.close()
+
+
+async def _run_showmigrations(settings: Settings, mig_dir: Path) -> list[dict[str, Any]]:
+    pool = DatabasePool(settings.postgres_dsn, min_size=1, max_size=2)
+    await pool.open()
+    try:
+        return await showmigrations(pool, mig_dir)
+    finally:
+        await pool.close()
+
+
+async def _run_drift(settings: Settings, mig_dir: Path) -> list[Any]:
+    pool = DatabasePool(settings.postgres_dsn, min_size=1, max_size=2)
+    await pool.open()
+    try:
+        return await check_schema_drift(pool, mig_dir)
     finally:
         await pool.close()
 
@@ -1079,11 +1114,29 @@ def build_parser() -> argparse.ArgumentParser:
     p_new.add_argument("--dir", dest="target_dir", default=None, help="Parent directory")
     p_new.add_argument("--repo", default=None, help="Git URL for crapload dependency")
     p_new.add_argument(
+        "--client-release",
+        default=None,
+        help="Pin @crapload/client to a GitHub Release tag tarball instead of vendoring",
+    )
+    p_new.add_argument(
         "--pypi",
         action="store_true",
         help="Use PyPI package instead of GitHub [tool.uv.sources]",
     )
     p_new.add_argument("--no-git", action="store_true", help="Skip git init")
+
+    # upgrade-client
+    p_upg_client = subparsers.add_parser(
+        "upgrade-client",
+        help="Refresh vendored @crapload/client or pin a GitHub Release tarball",
+    )
+    p_upg_client.add_argument("--dir", dest="project_dir", default=".", help="App project root")
+    p_upg_client.add_argument(
+        "--release",
+        default=None,
+        help="Pin @crapload/client to a GitHub Release tag tarball (e.g. v0.2.0)",
+    )
+    p_upg_client.add_argument("--repo", default=None, help="GitHub repository URL")
 
     # startapp
     p_app = subparsers.add_parser("startapp", help="Create a vertical-slice app module")
@@ -1125,15 +1178,43 @@ def build_parser() -> argparse.ArgumentParser:
     p_status.add_argument("--env", default=None, help="Target environment")
     p_status.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output")
 
-    # migrations / migrate / rollback / superuser / seed
-    p_migs = subparsers.add_parser("migrations", help="Generate schema migrations")
-    p_migs.add_argument("--app", dest="app_name", default=None, help="App slice name")
-    p_migs.add_argument("--name", default=None, help="Migration slug name")
-    p_migs.add_argument("--dry-run", action="store_true", help="Print SQL without writing file")
+    # migrations / makemigrations / migrate / showmigrations / sqlmigrate / squashmigrations / rollback
+    for mig_cmd in ("migrations", "makemigrations"):
+        p_migs = subparsers.add_parser(mig_cmd, help="Generate schema migrations")
+        p_migs.add_argument("--app", dest="app_name", default=None, help="App slice name")
+        p_migs.add_argument("--name", default=None, help="Migration slug name")
+        p_migs.add_argument("--dry-run", action="store_true", help="Print SQL without writing file")
+        p_migs.add_argument("--check", action="store_true", help="Exit 1 if pending changes exist")
+        p_migs.add_argument("--empty", action="store_true", help="Create empty migration stub")
+        p_migs.add_argument(
+            "--merge", action="store_true", help="Merge divergent migration branches"
+        )
 
     p_mig = subparsers.add_parser("migrate", help="Apply pending database migrations")
+    p_mig.add_argument(
+        "target", nargs="?", default=None, help="Optional target migration ID or 'zero'"
+    )
     p_mig.add_argument("--app", dest="app_name", default=None, help="App slice name")
     p_mig.add_argument("--fake", action="store_true", help="Mark migrations applied without SQL")
+    p_mig.add_argument("--fake-initial", action="store_true", help="Fake initial if tables exist")
+    p_mig.add_argument("--plan", action="store_true", help="Show ordered migration plan only")
+    p_mig.add_argument("--drift", action="store_true", help="Detect live PostgreSQL schema drift")
+    p_mig.add_argument("--lock-timeout", type=int, default=5000, help="Lock timeout in ms")
+
+    p_showmig = subparsers.add_parser("showmigrations", help="Show applied/pending migrations")
+    p_showmig.add_argument("--app", dest="app_name", default=None, help="App slice name")
+    p_showmig.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output")
+
+    p_sqlmig = subparsers.add_parser("sqlmigrate", help="Print SQL for a single migration")
+    p_sqlmig.add_argument("migration_id", help="Migration ID or prefix")
+    p_sqlmig.add_argument("--app", dest="app_name", default=None, help="App slice name")
+    p_sqlmig.add_argument("--reverse", action="store_true", help="Print reverse DOWN SQL")
+
+    p_squash = subparsers.add_parser("squashmigrations", help="Squash a range of migrations")
+    p_squash.add_argument("start_id", help="First migration ID in range")
+    p_squash.add_argument("end_id", help="Last migration ID in range")
+    p_squash.add_argument("--app", dest="app_name", default=None, help="App slice name")
+    p_squash.add_argument("--name", default=None, help="Squashed migration name")
 
     p_rb = subparsers.add_parser("rollback", help="Roll back applied database migrations")
     p_rb.add_argument("steps", nargs="?", type=int, default=1, help="Number of migrations to undo")
@@ -1268,8 +1349,18 @@ def main(argv: Sequence[str] | None = None) -> int:
                 with_git=not args.no_git,
                 repo_url=args.repo,
                 from_git=not args.pypi,
+                client_release=args.client_release,
             )
             print(f"Created project: {created}")
+            return 0
+
+        if args.command == "upgrade-client":
+            res = upgrade_client_package(
+                args.project_dir,
+                release=args.release,
+                repo_url=args.repo,
+            )
+            print(f"Updated @crapload/client ({res['mode']}): {res['spec']}")
             return 0
 
         if args.command == "startapp":
@@ -1324,7 +1415,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                         print(f"  {svc}")
                 return 0
 
-        if args.command == "migrations":
+        if args.command in {"migrations", "makemigrations"}:
             args.app = None
             return _cmd_migrations(args)
 
@@ -1332,8 +1423,54 @@ def main(argv: Sequence[str] | None = None) -> int:
             root = Path.cwd().resolve()
             settings = Settings.from_env(base_dir=root)
             mig_dir = _resolve_migrations_dir(args.app_name, root)
-            applied = asyncio.run(_run_migrate(settings, mig_dir, fake=args.fake))
-            print(f"Applied {len(applied)} migration(s): {', '.join(applied) or 'none'}")
+            if args.drift:
+                drift_ops = asyncio.run(_run_drift(settings, mig_dir))
+                if not drift_ops:
+                    print("No schema drift detected.")
+                    return 0
+                for op in drift_ops:
+                    print(op.to_sql())
+                return 1
+            applied = asyncio.run(
+                _run_migrate(
+                    settings,
+                    mig_dir,
+                    target=args.target,
+                    fake=args.fake,
+                    fake_initial=args.fake_initial,
+                    plan=args.plan,
+                    lock_timeout_ms=args.lock_timeout,
+                )
+            )
+            verb = "Planned" if args.plan else "Applied"
+            print(f"{verb} {len(applied)} migration(s): {', '.join(applied) or 'none'}")
+            return 0
+
+        if args.command == "showmigrations":
+            root = Path.cwd().resolve()
+            settings = Settings.from_env(base_dir=root)
+            mig_dir = _resolve_migrations_dir(args.app_name, root)
+            entries = asyncio.run(_run_showmigrations(settings, mig_dir))
+            if args.as_json:
+                print(json.dumps(entries, indent=2))
+            else:
+                for entry in entries:
+                    mark = "[X]" if entry["applied"] else "[ ]"
+                    print(f" {mark} {entry['id']}")
+            return 0
+
+        if args.command == "sqlmigrate":
+            root = Path.cwd().resolve()
+            mig_dir = _resolve_migrations_dir(args.app_name, root)
+            print(sqlmigrate(mig_dir, args.migration_id, reverse=args.reverse))
+            return 0
+
+        if args.command == "squashmigrations":
+            root = Path.cwd().resolve()
+            mig_dir = _resolve_migrations_dir(args.app_name, root)
+            graph = MigrationGraph.from_dir(mig_dir)
+            squashed = graph.squash_migrations(mig_dir, args.start_id, args.end_id, name=args.name)
+            print(f"Created squashed migration: {squashed}")
             return 0
 
         if args.command == "rollback":

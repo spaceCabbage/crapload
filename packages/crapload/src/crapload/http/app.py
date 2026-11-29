@@ -12,6 +12,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from crapload.config import Settings
+from crapload.di import DIContainer, compile_callable, resolve_and_call
 from crapload.http.exceptions import (
     BadRequestError,
     ForbiddenError,
@@ -44,6 +45,8 @@ from crapload.signals import request_finished, request_started
 from crapload.utils.ulid import generate_ulid
 
 if TYPE_CHECKING:
+    import httpx
+
     from crapload.db.pool import DatabasePool
     from crapload.live.view import LiveRegistry, LiveView
     from crapload.modules import ModuleRegistry
@@ -102,6 +105,7 @@ class CraploadApp:
         presence: PresenceTracker | None = None,
         live_registry: LiveRegistry | None = None,
         rpc_dispatcher: RPCDispatcher | None = None,
+        http_client: httpx.AsyncClient | None = None,
         auto_connect: bool = False,
     ) -> None:
         from crapload.live.view import LiveRegistry
@@ -120,6 +124,11 @@ class CraploadApp:
         self.presence = presence or PresenceTracker(self.ws_hub, redis=self.redis)
         self.live_registry = live_registry or LiveRegistry()
         self.rpc_dispatcher = rpc_dispatcher or RPCDispatcher(self)
+        self.http: httpx.AsyncClient | None = http_client
+        self._owns_http = False
+        self.di = DIContainer()
+        self.di.register_instance(Settings, self.settings)
+        self.di.register_instance(CraploadApp, self)
 
         set_field_encryption_key(self.settings.field_encryption_key or self.settings.secret_key)
         set_multi_tenancy_enabled(self.settings.multi_tenancy_enabled)
@@ -390,17 +399,28 @@ class CraploadApp:
         request.state["route_pattern"] = route.pattern
         request.path_params = path_params
 
-        has_var_kw, accepted = _invoke_handler_accepts(route.handler, set(path_params))
-        if has_var_kw:
-            call_kwargs = path_params
-        elif accepted:
-            call_kwargs = {k: path_params[k] for k in accepted}
+        compiled = compile_callable(route.handler, known_types=self.di._known_types_by_name)
+        if compiled.uses_di:
+            result = await resolve_and_call(
+                route.handler,
+                container=self.di,
+                request=request,
+                app=self,
+            )
         else:
-            call_kwargs = {}
+            has_var_kw, accepted = _invoke_handler_accepts(route.handler, set(path_params))
+            if has_var_kw:
+                call_kwargs = path_params
+            elif accepted:
+                call_kwargs = {k: path_params[k] for k in accepted}
+            else:
+                call_kwargs = {}
 
-        result = route.handler(request, **call_kwargs) if call_kwargs else route.handler(request)
-        if inspect.isawaitable(result):
-            result = await result
+            result = (
+                route.handler(request, **call_kwargs) if call_kwargs else route.handler(request)
+            )
+            if inspect.isawaitable(result):
+                result = await result
 
         if isinstance(result, Response):
             return result
@@ -424,10 +444,15 @@ class CraploadApp:
 
     async def startup(self) -> None:
         """Run application startup lifecycle hooks."""
+        from crapload.http.client import create_http_client
+
         self.settings.validate()
         setup_logging(self.settings)
         set_field_encryption_key(self.settings.field_encryption_key or self.settings.secret_key)
         set_multi_tenancy_enabled(self.settings.multi_tenancy_enabled)
+        if self.http is None:
+            self.http = create_http_client()
+            self._owns_http = True
         if self._auto_connect:
             if self.db is None and self.settings.postgres_host:
                 from crapload.db.pool import DatabasePool
@@ -460,10 +485,18 @@ class CraploadApp:
 
     async def shutdown(self) -> None:
         """Run application shutdown lifecycle hooks."""
+        from crapload.http.client import close_shared_http_client
+
         await self.ws_hub.close()
         if self.modules is not None:
             for mod in reversed(self.modules.enabled_modules(self.settings)):
                 await mod.on_shutdown(self)
+        if self.http is not None and self._owns_http:
+            await self.http.aclose()
+            self.http = None
+            self._owns_http = False
+        await self.di.close_app_scope()
+        await close_shared_http_client()
         if self.redis is not None:
             await self.redis.close()
         if self.db is not None:

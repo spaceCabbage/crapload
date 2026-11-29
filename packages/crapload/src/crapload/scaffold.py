@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import keyword
 import os
 import re
@@ -82,6 +83,84 @@ def _write_file(path: Path, content: str, *, executable: bool = False) -> None:
 DEFAULT_GITHUB_REPO = "https://github.com/spaceCabbage/crapload.git"
 
 
+def _resolve_client_pkg_source() -> Path:
+    """Locate the bundled ``@crapload/client`` template or monorepo source directory."""
+    pkg_dir = Path(__file__).resolve().parent
+    candidates = [
+        pkg_dir / "templates" / "client_pkg",
+        pkg_dir.parents[3] / "packages" / "crapload-client",
+    ]
+    for candidate in candidates:
+        if (candidate / "package.json").is_file() and (candidate / "src").is_dir():
+            return candidate
+    raise ScaffoldError("Bundled @crapload/client package source was not found")
+
+
+def _client_release_url(tag: str, repo_url: str | None = None) -> str:
+    cleaned_tag = tag.strip()
+    if not cleaned_tag:
+        raise ScaffoldError("Release tag cannot be empty")
+    normalized_tag = cleaned_tag if cleaned_tag.startswith("v") else f"v{cleaned_tag}"
+    ver = normalized_tag.lstrip("v")
+    base_repo = (repo_url or DEFAULT_GITHUB_REPO).rstrip("/")
+    if base_repo.endswith(".git"):
+        base_repo = base_repo[:-4]
+    return f"{base_repo}/releases/download/{normalized_tag}/crapload-client-{ver}.tgz"
+
+
+def vendor_client_package(dest_dir: Path | str) -> Path:
+    """Copy the bundled ``@crapload/client`` runtime & UI kit into ``dest_dir``."""
+    source = _resolve_client_pkg_source()
+    target = Path(dest_dir).resolve()
+    target.mkdir(parents=True, exist_ok=True)
+
+    for fname in ("package.json", "tsconfig.json", "vite.config.ts"):
+        src_file = source / fname
+        if src_file.is_file():
+            shutil.copy2(src_file, target / fname)
+
+    src_tree = source / "src"
+    dest_tree = target / "src"
+    if dest_tree.exists():
+        shutil.rmtree(dest_tree)
+    shutil.copytree(
+        src_tree,
+        dest_tree,
+        ignore=shutil.ignore_patterns("node_modules", "dist", ".DS_Store"),
+    )
+    return target
+
+
+def upgrade_client_package(
+    project_root: Path | str = ".",
+    *,
+    release: str | None = None,
+    repo_url: str | None = None,
+) -> dict[str, str]:
+    """Upgrade ``@crapload/client`` in an app project (re-vendor from wheel or pin a Release URL)."""
+    root = Path(project_root).resolve()
+    pkg_json_path = root / "client" / "package.json"
+    if not pkg_json_path.is_file():
+        raise ScaffoldError(f"client/package.json not found in {root}")
+
+    data = json.loads(pkg_json_path.read_text(encoding="utf-8"))
+    deps = data.setdefault("dependencies", {})
+    if release:
+        target_spec = _client_release_url(release, repo_url=repo_url)
+        deps["@crapload/client"] = target_spec
+        mode = "release"
+        location = target_spec
+    else:
+        vendor_dir = root / "client" / "vendor" / "crapload-client"
+        vendor_client_package(vendor_dir)
+        deps["@crapload/client"] = "file:./vendor/crapload-client"
+        mode = "vendored"
+        location = str(vendor_dir)
+
+    pkg_json_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    return {"mode": mode, "spec": deps["@crapload/client"], "location": location}
+
+
 def scaffold_project(
     name: str,
     target_dir: Path | str | None = None,
@@ -89,6 +168,7 @@ def scaffold_project(
     with_git: bool = True,
     repo_url: str | None = None,
     from_git: bool = True,
+    client_release: str | None = None,
 ) -> Path:
     """Scaffold a runnable fullstack Crapload project directory."""
     cleaned = name.strip()
@@ -558,23 +638,27 @@ networks:
           - node.role == manager
 """
 
+    vendor_copy_step = "" if client_release else "COPY client/vendor ./vendor\n"
+
     dockerfile = """FROM python:3.13-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
-RUN groupadd --gid 10001 app && useradd --uid 10001 --gid app --create-home app && pip install --no-cache-dir uv==0.6.14
+RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/* && \
+    groupadd --gid 10001 app && useradd --uid 10001 --gid app --create-home app && \
+    pip install --no-cache-dir uv==0.6.14
 WORKDIR /app
 COPY pyproject.toml uv.lock* VERSION ./
 RUN uv sync --no-dev
 COPY server ./server
 RUN mkdir -p /app/data/logs /app/data/mediafiles /app/data/staticfiles && chown -R app:app /app
-USER app
+USER 10001:10001
 EXPOSE 8000
 """
 
-    caddy_dockerfile = """FROM oven/bun:1.2-alpine AS assets
+    caddy_dockerfile = f"""FROM oven/bun:1.2-alpine AS assets
 WORKDIR /app/client
 COPY client/package.json client/bun.lock* ./
-RUN bun install
+{vendor_copy_step}RUN bun install
 COPY client ./
 RUN bun run build
 
@@ -583,15 +667,15 @@ COPY Caddyfile /etc/caddy/Caddyfile
 COPY --from=assets /app/client/dist /srv/static
 """
 
-    ssr_dockerfile = """FROM oven/bun:1.2-alpine
+    ssr_dockerfile = f"""FROM oven/bun:1.2-alpine
 WORKDIR /app/client
 COPY client/package.json client/bun.lock* ./
-RUN bun install
+{vendor_copy_step}RUN bun install
 COPY client ./
-RUN bun run build || true
+RUN chown -R 1000:1000 /app/client
 USER 1000:1000
 EXPOSE 4173
-CMD ["bun", "run", "dev"]
+CMD ["bun", "run", "ssr"]
 """
 
     caddyfile = """{
@@ -729,7 +813,7 @@ endif
 
 _init_data_dirs:
 \t@mkdir -p data/logs data/mediafiles data/staticfiles data/caddy_data data/caddy_config data/backups data/bugs
-\t@chmod 777 data/logs data/mediafiles data/staticfiles data/caddy_data data/caddy_config data/backups data/bugs 2>/dev/null || true
+\t@chmod 750 data/logs data/mediafiles data/staticfiles data/caddy_data data/caddy_config data/backups data/bugs 2>/dev/null || true
 
 setup: _init_data_dirs
 \t@test -f .env || cp .env.example .env
@@ -1051,10 +1135,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from crapload.cbv import AllowAny, APIView, Schema
+from crapload.cbv import AllowAny, APIView, IsAuthenticated, Schema, ScopedRateThrottle
+from crapload.config import Settings
+from crapload.db import DatabasePool
 from crapload.http import JSONResponse, Request, Response
 from crapload.http.exceptions import BadRequestError
 from crapload.inertia import HeadMeta, PageView
+from crapload.rbac import User
 from crapload.seo import SitemapEntry, SitemapView
 
 from server.services import (
@@ -1182,6 +1269,7 @@ class DashboardPageView(PageView):
         return {{
             "appName": app.settings.project_name if app else "{cleaned}",
             "aiProvider": app.settings.ai_provider if app else "gemini",
+            "isAuthenticated": bool(user_id),
             **overview,
         }}
 
@@ -1261,24 +1349,30 @@ class StatusAPIView(APIView):
 
 
 class AIAssistView(APIView):
-    \"\"\"Skinny AI assist endpoint delegating strictly to server.services.generate_ai_assist.\"\"\"
+    \"\"\"Skinny AI assist endpoint showcasing typed Auto-DI + server.services.generate_ai_assist.\"\"\"
 
-    permission_classes = (AllowAny,)
+    permission_classes = (IsAuthenticated,)
+    throttle_classes = (ScopedRateThrottle(scope="ai", rate="20/min"),)
     input_schema = AIAssistIn
 
-    async def post(self, request: Request, **kwargs: Any) -> Response:
-        payload = AIAssistIn.validate(await request.json())
+    async def post(
+        self,
+        request: Request,
+        payload: AIAssistIn,
+        user: User,
+        settings: Settings,
+        db: DatabasePool | None = None,
+    ) -> Response:
         if not payload.prompt.strip():
             raise BadRequestError("prompt cannot be empty", code="invalid_prompt")
-        app = request.app
         result = await generate_ai_assist(
             prompt=payload.prompt,
             context=payload.context,
-            settings=app.settings,
+            settings=settings,
             provider=payload.provider or None,
             model=payload.model or None,
-            user_id=getattr(request.user, "pk", None),
-            db=getattr(app, "db", None),
+            user_id=user.pk,
+            db=db,
         )
         return JSONResponse(result)
 
@@ -1377,6 +1471,12 @@ def create_app(*, auto_connect: bool = False) -> CraploadApp:
 app = create_app(auto_connect=os.environ.get("CRAPLOAD_AUTO_CONNECT", "0") == "1")
 """
 
+    client_dep_spec = (
+        _client_release_url(client_release, repo_url=repo_url)
+        if client_release
+        else "file:./vendor/crapload-client"
+    )
+
     client_pkg = f"""{{
   "name": "{cleaned}-client",
   "private": true,
@@ -1385,12 +1485,13 @@ app = create_app(auto_connect=os.environ.get("CRAPLOAD_AUTO_CONNECT", "0") == "1
   "scripts": {{
     "dev": "vite",
     "build": "vite build",
+    "ssr": "bun run src/ssr.ts",
     "format": "prettier --write src/",
     "format:check": "prettier --check src/",
     "typecheck": "vue-tsc --noEmit"
   }},
   "dependencies": {{
-    "@crapload/client": "0.1.0",
+    "@crapload/client": "{client_dep_spec}",
     "@phosphor-icons/vue": "2.2.1",
     "@tailwindcss/vite": "4.3.5",
     "tailwindcss": "4.3.5",
@@ -1488,6 +1589,12 @@ export default defineConfig({
     client_env_dts = """/// <reference types="vite/client" />
 
 declare const __APP_VERSION__: string
+declare const process: { env: Record<string, string | undefined> }
+
+declare module 'node:stream' {
+  export class Writable {}
+  export class Readable {}
+}
 """
 
     client_css = """@import "tailwindcss";
@@ -1819,6 +1926,8 @@ def test_agents_md_size_and_compose_port_security() -> None:
     _write_file(root / "server" / "apps" / "__init__.py", "")
 
     _write_file(root / "client" / "package.json", client_pkg)
+    if not client_release:
+        vendor_client_package(root / "client" / "vendor" / "crapload-client")
     _write_file(root / "client" / "index.html", client_html)
     _write_file(root / "client" / "tsconfig.json", client_tsconfig)
     _write_file(root / "client" / "vite.config.ts", client_vite)
@@ -2417,4 +2526,6 @@ __all__ = [
     "scaffold_app",
     "scaffold_project",
     "scaffold_resource",
+    "upgrade_client_package",
+    "vendor_client_package",
 ]

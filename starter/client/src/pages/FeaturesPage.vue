@@ -10,6 +10,7 @@ import {
   DropZone,
   EmptyState,
   Input,
+  Link,
   Modal,
   Pagination,
   StatCard,
@@ -17,7 +18,9 @@ import {
   Tabs,
   Textarea,
   useHead,
+  useMutation,
   useTheme,
+  useTransport,
   type DataTableColumn,
   type TabItem,
 } from '@crapload/client'
@@ -50,10 +53,10 @@ const { resolvedTheme, setTheme } = useTheme()
 
 const activeTab = ref('ui')
 const tabItems: TabItem[] = [
-  { id: 'ui', label: 'UI Kit & Icons' },
-  { id: 'ai', label: 'Gemini AI Service' },
-  { id: 'security', label: 'Security & Tenancy' },
-  { id: 'ops', label: 'Tailscale & Swarm Ops' },
+  { value: 'ui', label: 'UI Kit & Icons' },
+  { value: 'ai', label: 'Gemini AI Service' },
+  { value: 'security', label: 'Security & Tenancy' },
+  { value: 'ops', label: 'Tailscale & Swarm Ops' },
 ]
 
 // Interactive table + pagination demo
@@ -86,48 +89,27 @@ const pagedRows = computed(() => {
 })
 
 // Gemini AI Playground
+const transport = useTransport()
 const prompt = ref('Summarize 3 security hardening rules for deploying Crapload on a VPS.')
 const provider = ref(props.aiProvider || 'gemini')
 const aiReply = ref('')
 const aiMeta = ref('')
 const aiError = ref('')
-const aiBusy = ref(false)
 
-function readCsrf(): string {
-  if (typeof document === 'undefined') return ''
-  for (const part of document.cookie.split(';')) {
-    const t = part.trim()
-    if (t.startsWith('csrftoken=')) return decodeURIComponent(t.slice(10))
-    if (t.startsWith('crapload_csrf=')) return decodeURIComponent(t.slice(14))
-  }
-  return ''
-}
+const { mutateAsync: requestAI, isPending: aiBusy } = useMutation<
+  { content?: string; provider?: string; model?: string; total_tokens?: number },
+  { prompt: string; provider: string }
+>((vars) => transport.post('/api/ai/assist', vars))
 
 async function askAI() {
   if (!prompt.value.trim()) return
-  aiBusy.value = true
   aiError.value = ''
   try {
-    const csrf = readCsrf()
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-    if (csrf) headers['X-CSRF-Token'] = csrf
-    const res = await fetch('/api/ai/assist', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers,
-      body: JSON.stringify({ prompt: prompt.value, provider: provider.value }),
-    })
-    const data = await res.json()
-    if (!res.ok) {
-      aiError.value = data.error || 'AI request failed'
-      return
-    }
+    const data = await requestAI({ prompt: prompt.value, provider: provider.value })
     aiReply.value = data.content || ''
     aiMeta.value = `${data.provider} · ${data.model || 'default'} (${data.total_tokens || 0} tokens)`
-  } catch {
-    aiError.value = 'Network error reaching /api/ai/assist'
-  } finally {
-    aiBusy.value = false
+  } catch (err) {
+    aiError.value = err instanceof Error ? err.message : 'AI request failed (sign in at /login first)'
   }
 }
 </script>
@@ -154,17 +136,22 @@ async function askAI() {
         >
           Theme: {{ resolvedTheme }}
         </Button>
-        <a href="/bugs" class="rounded-lg border border-border px-3 py-1.5 hover:bg-muted">
+        <Link href="/bugs" class="rounded-lg border border-border px-3 py-1.5 hover:bg-muted">
           Bug Triage (/bugs)
-        </a>
-        <a href="/dashboard" class="rounded-lg border border-border px-3 py-1.5 hover:bg-muted">
+        </Link>
+        <Link href="/dashboard" class="rounded-lg border border-border px-3 py-1.5 hover:bg-muted">
           Dashboard
-        </a>
+        </Link>
       </div>
     </div>
 
     <div class="grid gap-4 sm:grid-cols-4">
-      <StatCard label="Python Runtime Deps" :value="3" hint="psycopg, uvicorn, wsproto" :icon="PhLightning" />
+      <StatCard
+        label="Python Runtime Deps"
+        :value="6"
+        hint="psycopg, psycopg-pool, uvicorn, wsproto, cryptography, httpx"
+        :icon="PhLightning"
+      />
       <StatCard label="Enabled Modules" :value="modules.length" hint="Clean-room MIT batteries" :icon="PhDatabase" />
       <StatCard label="AI Default Provider" :value="aiProvider.toUpperCase()" hint="Drop-in protocol registry" :icon="PhSparkle" />
       <StatCard label="Target Stack" :value="environment" hint="127.0.0.1 + Tailscale + Swarm" :icon="PhRocketLaunch" />
@@ -263,7 +250,7 @@ async function askAI() {
             <h3 class="font-semibold">Zero-Exposure Networking + AEAD + 2FA</h3>
             <p class="text-sm text-muted-foreground">
               Dev Compose binds strictly to <code>127.0.0.1</code> (Postgres/Valkey never exposed to
-              LAN/WAN), encrypts fields with HKDF + HMAC-SHA256, and includes built-in RFC 6238
+              LAN/WAN), encrypts fields with AES-256-GCM + HKDF-SHA256, and includes built-in RFC 6238
               TOTP 2FA and Valkey login lockout.
             </p>
           </Card>
@@ -288,12 +275,12 @@ make swarm-up       # Scale to single-node or multi-node encrypted Docker Swarm<
         title="Need to report an issue on any page?"
         description="Click the floating 'Report Bug' button in the bottom-right corner — it captures console errors, failed fetches, and server logs automatically."
       >
-        <a
+        <Link
           href="/bugs"
           class="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-medium text-primary-foreground"
         >
           Open Bug Triage (/bugs)
-        </a>
+        </Link>
       </EmptyState>
     </Card>
 

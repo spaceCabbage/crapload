@@ -10,6 +10,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Literal
 
 from crapload.cbv.permissions import BasePermission, IsAuthenticated, check_permissions
+from crapload.di import compile_callable, resolve_and_call
 from crapload.http.exceptions import HTTPException
 from crapload.http.metrics import MetricsRegistry, default_registry
 from crapload.http.request import Headers, Request
@@ -264,9 +265,27 @@ class LiveActor:
             )
             return False
 
-        mount_res = self.view.mount(self.socket, dict(params or {}))
-        if inspect.isawaitable(mount_res):
-            await mount_res
+        di = getattr(self.app, "di", None) if self.app is not None else None
+        mount_fn = getattr(type(self.view), "mount", self.view.mount)
+        compiled_mount = compile_callable(
+            mount_fn,
+            skip_self=True,
+            owner_type=type(self.view),
+            known_types=getattr(di, "_known_types_by_name", None),
+        )
+        if any(p.name not in {"socket", "params"} for p in compiled_mount.params):
+            await resolve_and_call(
+                self.view.mount,
+                container=di,
+                request=req,
+                app=self.app,
+                extra_kwargs={"socket": self.socket, "params": dict(params or {})},
+                bound_self=self.view,
+            )
+        else:
+            mount_res = self.view.mount(self.socket, dict(params or {}))
+            if inspect.isawaitable(mount_res):
+                await mount_res
 
         self._mounted = True
         self._metric_active = True
@@ -346,16 +365,51 @@ class LiveActor:
             )
             return
 
-        res = self.view.handle_event(event, payload, self.socket)
-        if inspect.isawaitable(res):
-            await res
+        di = getattr(self.app, "di", None) if self.app is not None else None
+        ev_fn = getattr(type(self.view), "handle_event", self.view.handle_event)
+        compiled_ev = compile_callable(
+            ev_fn,
+            skip_self=True,
+            owner_type=type(self.view),
+            known_types=getattr(di, "_known_types_by_name", None),
+        )
+        if any(p.name not in {"event", "payload", "socket"} for p in compiled_ev.params):
+            await resolve_and_call(
+                self.view.handle_event,
+                container=di,
+                request=req,
+                app=self.app,
+                extra_kwargs={"event": event, "payload": payload, "socket": self.socket},
+                bound_self=self.view,
+            )
+        else:
+            res = self.view.handle_event(event, payload, self.socket)
+            if inspect.isawaitable(res):
+                await res
         await self._push_diff()
         await self._flush_outbox()
 
     async def _handle_info_item(self, message: Any) -> None:
-        res = self.view.handle_info(message, self.socket)
-        if inspect.isawaitable(res):
-            await res
+        di = getattr(self.app, "di", None) if self.app is not None else None
+        info_fn = getattr(type(self.view), "handle_info", self.view.handle_info)
+        compiled_info = compile_callable(
+            info_fn,
+            skip_self=True,
+            owner_type=type(self.view),
+            known_types=getattr(di, "_known_types_by_name", None),
+        )
+        if any(p.name not in {"message", "socket"} for p in compiled_info.params):
+            await resolve_and_call(
+                self.view.handle_info,
+                container=di,
+                app=self.app,
+                extra_kwargs={"message": message, "socket": self.socket},
+                bound_self=self.view,
+            )
+        else:
+            res = self.view.handle_info(message, self.socket)
+            if inspect.isawaitable(res):
+                await res
         await self._push_diff()
         await self._flush_outbox()
 

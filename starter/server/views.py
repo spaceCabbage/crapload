@@ -4,10 +4,20 @@ from __future__ import annotations
 
 from typing import Any
 
-from crapload.cbv import AllowAny, APIView, IsAuthenticated, ResourceView, Schema
+from crapload.cbv import (
+    AllowAny,
+    APIView,
+    IsAuthenticated,
+    ResourceView,
+    Schema,
+    ScopedRateThrottle,
+)
+from crapload.config import Settings
+from crapload.db import DatabasePool
 from crapload.http import JSONResponse, Request, Response
 from crapload.http.exceptions import BadRequestError
 from crapload.inertia import HeadMeta, PageView
+from crapload.rbac import User
 from crapload.seo import SitemapEntry, SitemapView
 
 from .models import Note, Project
@@ -115,25 +125,30 @@ class NoteResource(ResourceView):
 
 
 class AIAssistView(APIView):
-    """Skinny AI assist endpoint delegating strictly to ``services.generate_ai_assist``."""
+    """Skinny AI assist endpoint showcasing typed Auto-DI + ``services.generate_ai_assist``."""
 
-    permission_classes = (AllowAny,)
+    permission_classes = (IsAuthenticated,)
+    throttle_classes = (ScopedRateThrottle(scope="ai", rate="20/min"),)
     input_schema = AIAssistIn
 
-    async def post(self, request: Request, **kwargs: Any) -> Response:
-        payload = AIAssistIn.validate(await request.json())
+    async def post(
+        self,
+        request: Request,
+        payload: AIAssistIn,
+        user: User,
+        settings: Settings,
+        db: DatabasePool | None = None,
+    ) -> Response:
         if not payload.prompt.strip():
             raise BadRequestError("prompt cannot be empty", code="invalid_prompt")
-        app = request.app
-        settings = app.settings
         result = await generate_ai_assist(
             prompt=payload.prompt,
             context=payload.context,
             settings=settings,
             provider=payload.provider or None,
             model=payload.model or None,
-            user_id=getattr(request.user, "pk", None),
-            db=getattr(app, "db", None),
+            user_id=user.pk,
+            db=db,
         )
         return JSONResponse(result)
 
@@ -279,6 +294,7 @@ class DashboardPage(PageView):
         return {
             "appName": app.settings.project_name if app else "crapload-starter",
             "aiProvider": app.settings.ai_provider if app else "gemini",
+            "isAuthenticated": bool(user_id),
             **overview,
         }
 

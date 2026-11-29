@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { Alert, Button, Card, Input, useHead } from '@crapload/client'
+import { Alert, Button, Card, Input, useHead, useMutation, useTransport } from '@crapload/client'
 import { PhEnvelopeSimple } from '@phosphor-icons/vue'
 
 const props = defineProps<{
@@ -11,44 +11,23 @@ const props = defineProps<{
 
 useHead({ title: `Workspace Invite — ${props.appName}` })
 
+const transport = useTransport()
 const inviteToken = ref(props.token || '')
 const status = ref('')
 const error = ref('')
-const busy = ref(false)
 
-function readCsrf(): string {
-  if (typeof document === 'undefined') return ''
-  for (const part of document.cookie.split(';')) {
-    const t = part.trim()
-    if (t.startsWith('csrftoken=')) return decodeURIComponent(t.slice(10))
-  }
-  return ''
-}
+const { mutateAsync: submitAcceptInvite, isPending: busy } = useMutation<unknown, { token: string }>(
+  (vars) => transport.post('/api/workspaces/invites/accept', vars),
+)
 
 async function acceptInvite() {
-  busy.value = true
   error.value = ''
   status.value = ''
   try {
-    const csrf = readCsrf()
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-    if (csrf) headers['X-CSRF-Token'] = csrf
-    const res = await fetch('/api/workspaces/invites/accept', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers,
-      body: JSON.stringify({ token: inviteToken.value }),
-    })
-    const data = await res.json().catch(() => ({}))
-    if (!res.ok) {
-      error.value = data.error || 'Could not accept invitation.'
-      return
-    }
+    await submitAcceptInvite({ token: inviteToken.value })
     status.value = 'Invitation accepted! Open Dashboard to switch workspaces.'
-  } catch {
-    error.value = 'Network error accepting invitation'
-  } finally {
-    busy.value = false
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : 'Could not accept invitation.'
   }
 }
 </script>

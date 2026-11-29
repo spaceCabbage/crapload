@@ -1,14 +1,26 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { Alert, Badge, Breadcrumbs, Button, Card, Input, useHead } from '@crapload/client'
+import {
+  Alert,
+  Badge,
+  Breadcrumbs,
+  Button,
+  Card,
+  Input,
+  Link,
+  useHead,
+  useMutation,
+  useTransport,
+} from '@crapload/client'
 import { PhKey, PhShieldCheck, PhUserCircle } from '@phosphor-icons/vue'
 
-const props = defineProps<{
+defineProps<{
   user: { id: string; email: string; is_staff: boolean } | null
 }>()
 
 useHead({ title: 'Account & Security' })
 
+const transport = useTransport()
 const setupSecret = ref('')
 const otpauthUri = ref('')
 const recoveryCodes = ref<string[]>([])
@@ -16,56 +28,40 @@ const totpCode = ref('')
 const statusMsg = ref('')
 const errorMsg = ref('')
 
-function readCsrf(): string {
-  if (typeof document === 'undefined') return ''
-  for (const part of document.cookie.split(';')) {
-    const t = part.trim()
-    if (t.startsWith('csrftoken=')) return decodeURIComponent(t.slice(10))
-  }
-  return ''
-}
+const { mutateAsync: setupTotp } = useMutation<{
+  secret?: string
+  otpauth_uri?: string
+  recovery_codes?: string[]
+}, void>(() => transport.post('/api/auth/totp/setup'))
+
+const { mutateAsync: verifyTotpSetup } = useMutation<unknown, { code: string }>((vars) =>
+  transport.post('/api/auth/totp/confirm', vars),
+)
 
 async function startTotp() {
   errorMsg.value = ''
   statusMsg.value = ''
-  const csrf = readCsrf()
-  const headers: Record<string, string> = {}
-  if (csrf) headers['X-CSRF-Token'] = csrf
-  const res = await fetch('/api/auth/totp/setup', {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers,
-  })
-  const data = await res.json()
-  if (!res.ok) {
-    errorMsg.value = data.error || 'Could not start 2FA setup'
-    return
+  try {
+    const data = await setupTotp()
+    setupSecret.value = data.secret || ''
+    otpauthUri.value = data.otpauth_uri || ''
+    recoveryCodes.value = data.recovery_codes || []
+  } catch (err) {
+    errorMsg.value = err instanceof Error ? err.message : 'Could not start 2FA setup'
   }
-  setupSecret.value = data.secret || ''
-  otpauthUri.value = data.otpauth_uri || ''
-  recoveryCodes.value = data.recovery_codes || []
 }
 
 async function confirmTotp() {
   errorMsg.value = ''
   statusMsg.value = ''
-  const csrf = readCsrf()
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-  if (csrf) headers['X-CSRF-Token'] = csrf
-  const res = await fetch('/api/auth/totp/confirm', {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers,
-    body: JSON.stringify({ code: totpCode.value }),
-  })
-  const data = await res.json()
-  if (!res.ok) {
-    errorMsg.value = data.error || 'Invalid verification code'
-    return
+  try {
+    await verifyTotpSetup({ code: totpCode.value })
+    statusMsg.value = 'Two-factor authentication is now enabled.'
+    setupSecret.value = ''
+    totpCode.value = ''
+  } catch (err) {
+    errorMsg.value = err instanceof Error ? err.message : 'Invalid verification code'
   }
-  statusMsg.value = 'Two-factor authentication is now enabled.'
-  setupSecret.value = ''
-  totpCode.value = ''
 }
 </script>
 
@@ -130,9 +126,9 @@ async function confirmTotp() {
 
     <Card v-else class="flex items-center justify-between">
       <p class="text-sm text-muted-foreground">You are not signed in.</p>
-      <a href="/login" class="rounded-xl bg-primary px-4 py-2 text-sm font-medium text-primary-foreground">
+      <Link href="/login" class="rounded-xl bg-primary px-4 py-2 text-sm font-medium text-primary-foreground">
         Sign In
-      </a>
+      </Link>
     </Card>
   </main>
 </template>

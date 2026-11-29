@@ -1,18 +1,18 @@
-"""Pure-stdlib read-only allowlisted Docker Swarm Agent sidecar."""
+"""Read-only allowlisted Docker Swarm Agent sidecar."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
 import hmac
-import http.client
 import json
 import os
-import socket
 from collections.abc import Awaitable, Callable, Mapping
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import urlsplit
+
+import httpx
 
 from crapload.logging import get_logger
 
@@ -26,22 +26,8 @@ _REDACTED_KEYS: frozenset[str] = frozenset(
 )
 
 
-class _UnixHTTPConnection(http.client.HTTPConnection):
-    """stdlib HTTP/1.1 connection over a local Unix domain socket."""
-
-    def __init__(self, socket_path: str, timeout: float = 4.0) -> None:
-        super().__init__("localhost", timeout=timeout)
-        self.socket_path = socket_path
-
-    def connect(self) -> None:
-        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        sock.settimeout(self.timeout)
-        sock.connect(self.socket_path)
-        self.sock = sock
-
-
 class DockerSocketClient:
-    """Minimal read-only Docker Engine Unix socket client."""
+    """Minimal read-only Docker Engine Unix socket client using ``httpx`` UDS transport."""
 
     def __init__(
         self,
@@ -52,27 +38,22 @@ class DockerSocketClient:
         self.socket_path = socket_path
         self.timeout = timeout
 
-    def _get_sync(self, path: str) -> Any:
-        if not os.path.exists(self.socket_path):
-            raise FileNotFoundError(f"Docker socket not found: {self.socket_path}")
-        conn = _UnixHTTPConnection(self.socket_path, timeout=self.timeout)
-        try:
-            conn.request("GET", path, headers={"Host": "docker", "Accept": "application/json"})
-            resp = conn.getresponse()
-            raw = resp.read()
-            if resp.status >= 400:
-                detail = raw.decode("utf-8", errors="replace").strip()
-                raise RuntimeError(f"Docker API GET {path} failed ({resp.status}): {detail}")
-            if not raw:
-                return None
-            return json.loads(raw.decode("utf-8"))
-        finally:
-            with contextlib.suppress(Exception):
-                conn.close()
-
     async def get_json(self, path: str) -> Any:
         """Issue an async read-only GET request to the Docker Engine API."""
-        return await asyncio.to_thread(self._get_sync, path)
+        if not os.path.exists(self.socket_path):
+            raise FileNotFoundError(f"Docker socket not found: {self.socket_path}")
+        transport = httpx.AsyncHTTPTransport(uds=self.socket_path)
+        async with httpx.AsyncClient(timeout=self.timeout, transport=transport) as client:
+            resp = await client.get(
+                f"http://docker{path}",
+                headers={"Host": "docker", "Accept": "application/json"},
+            )
+            if resp.status_code >= 400:
+                detail = resp.text.strip()
+                raise RuntimeError(f"Docker API GET {path} failed ({resp.status_code}): {detail}")
+            if not resp.content:
+                return None
+            return resp.json()
 
 
 def _redact_sensitive(value: Any) -> Any:

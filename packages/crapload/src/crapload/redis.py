@@ -413,6 +413,10 @@ class RedisClient:
         finally:
             await conn.close()
 
+    def pubsub(self) -> RedisPubSub:
+        """Create a persistent, incrementally-updatable ``RedisPubSub`` listener."""
+        return RedisPubSub(self)
+
     async def rate_limit(
         self,
         key: str,
@@ -448,4 +452,104 @@ class RedisClient:
         )
 
 
-__all__ = ["RateLimitResult", "RedisClient", "RedisError", "encode_command", "read_resp"]
+class RedisPubSub:
+    """Persistent Valkey/Redis pub/sub session supporting incremental SUBSCRIBE/UNSUBSCRIBE."""
+
+    def __init__(self, client: RedisClient, *, reconnect_delay: float = 0.25) -> None:
+        self._client = client
+        self._reconnect_delay = float(reconnect_delay)
+        self._conn: _RedisConn | None = None
+        self._channels: set[str] = set()
+        self._patterns: set[str] = set()
+        self._closed = False
+        self._lock = asyncio.Lock()
+
+    async def _ensure_conn(self) -> _RedisConn:
+        if self._closed:
+            raise RuntimeError("RedisPubSub is closed")
+        if self._conn is None or self._conn.is_closing:
+            self._conn = await self._client._open_connection()
+            if self._channels:
+                self._conn.writer.write(encode_command("SUBSCRIBE", *sorted(self._channels)))
+            if self._patterns:
+                self._conn.writer.write(encode_command("PSUBSCRIBE", *sorted(self._patterns)))
+            if self._channels or self._patterns:
+                await self._conn.writer.drain()
+        return self._conn
+
+    async def subscribe(self, *channels: str) -> None:
+        """Incrementally subscribe to additional channels on the persistent socket."""
+        added = [str(ch) for ch in channels if ch and str(ch) not in self._channels]
+        if not added:
+            return
+        async with self._lock:
+            self._channels.update(added)
+            if self._conn is not None and not self._conn.is_closing:
+                self._conn.writer.write(encode_command("SUBSCRIBE", *added))
+                await self._conn.writer.drain()
+
+    async def unsubscribe(self, *channels: str) -> None:
+        """Incrementally unsubscribe from channels on the persistent socket."""
+        removed = [str(ch) for ch in channels if str(ch) in self._channels]
+        if not removed:
+            return
+        async with self._lock:
+            self._channels.difference_update(removed)
+            if self._conn is not None and not self._conn.is_closing:
+                self._conn.writer.write(encode_command("UNSUBSCRIBE", *removed))
+                await self._conn.writer.drain()
+
+    async def psubscribe(self, *patterns: str) -> None:
+        """Incrementally subscribe to pattern channels on the persistent socket."""
+        added = [str(pat) for pat in patterns if pat and str(pat) not in self._patterns]
+        if not added:
+            return
+        async with self._lock:
+            self._patterns.update(added)
+            if self._conn is not None and not self._conn.is_closing:
+                self._conn.writer.write(encode_command("PSUBSCRIBE", *added))
+                await self._conn.writer.drain()
+
+    async def listen(self) -> AsyncIterator[tuple[str, str]]:
+        """Yield ``(channel, payload)`` continuously without tearing down on new subscriptions."""
+        while not self._closed:
+            if not self._channels and not self._patterns:
+                await asyncio.sleep(0.05)
+                continue
+            try:
+                async with self._lock:
+                    conn = await self._ensure_conn()
+                while not self._closed:
+                    frame = await read_resp(conn.reader, decode=self._client._decode)
+                    if isinstance(frame, list) and len(frame) >= 3:
+                        kind = frame[0]
+                        if kind == "message":
+                            yield (str(frame[1]), str(frame[2]))
+                        elif kind == "pmessage" and len(frame) >= 4:
+                            yield (str(frame[2]), str(frame[3]))
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                if self._conn is not None:
+                    await self._conn.close()
+                    self._conn = None
+                if self._closed:
+                    break
+                await asyncio.sleep(self._reconnect_delay)
+
+    async def close(self) -> None:
+        """Close the persistent pub/sub connection."""
+        self._closed = True
+        if self._conn is not None:
+            await self._conn.close()
+            self._conn = None
+
+
+__all__ = [
+    "RateLimitResult",
+    "RedisClient",
+    "RedisError",
+    "RedisPubSub",
+    "encode_command",
+    "read_resp",
+]

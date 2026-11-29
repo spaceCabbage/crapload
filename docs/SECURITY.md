@@ -39,7 +39,7 @@ Crapload is designed fail-closed from HTTP edge to database column so SaaS and e
 ## 3. Data Encryption & Secret Management
 
 - **At-Rest Field Encryption (`EncryptedField`)**:
-  - Uses `encrypt_value` / `decrypt_value` (`enc$v1$<nonce>$<ct>$<mac>`): pure-stdlib Encrypt-then-MAC using HMAC-SHA256 CTR keystream + constant-time MAC tag verification before decryption.
+  - Uses `encrypt_value` / `decrypt_value` (`enc$v2$<nonce>$<ct_and_tag>`): OpenSSL-backed AES-256-GCM AEAD via `cryptography` with HKDF-SHA256 key derivation (plus backward-compatible `enc$v1$` fallback decryption).
   - Configured via `FIELD_ENCRYPTION_KEY` (falling back to `SECRET_KEY` with fallback rotation support).
 - **Docker Swarm `*_FILE` Secrets**:
   - `Settings.from_env()` automatically resolves `<KEY>_FILE` (`/run/secrets/...`) whenever `<KEY>` is unset or empty.

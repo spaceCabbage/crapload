@@ -1,19 +1,19 @@
-"""Pure-stdlib Stripe REST API client and webhook signature verification."""
+"""Async Stripe REST API client (pooled ``httpx``) and webhook signature verification."""
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import hmac
 import inspect
 import json
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any
 
+import httpx
+
+from crapload.http.client import get_shared_http_client
 from crapload.webhooks.inbound import parse_timestamped_signature
 
 type StripeTransport = Callable[
@@ -112,24 +112,28 @@ def verify_stripe_signature(
     return parsed
 
 
-def _urllib_request(
+async def _httpx_request(
     method: str,
     url: str,
     headers: dict[str, str],
     body: bytes | None,
     timeout: float,
+    *,
+    client: httpx.AsyncClient | None = None,
 ) -> tuple[int, str]:
-    req = urllib.request.Request(url, data=body, headers=headers, method=method)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
-            return int(resp.status), resp.read().decode("utf-8", errors="replace")
-    except urllib.error.HTTPError as exc:
-        raw = exc.read().decode("utf-8", errors="replace") if exc.fp is not None else ""
-        return int(exc.code), raw
+    active_client = client or get_shared_http_client()
+    resp = await active_client.request(
+        method,
+        url,
+        headers=headers,
+        content=body,
+        timeout=timeout,
+    )
+    return int(resp.status_code), resp.text
 
 
 class StripeClient:
-    """Pure-stdlib async client for the Stripe REST API."""
+    """Async pooled ``httpx`` client for the Stripe REST API."""
 
     def __init__(
         self,
@@ -139,12 +143,14 @@ class StripeClient:
         *,
         timeout: float = 15.0,
         transport: StripeTransport | None = None,
+        http_client: httpx.AsyncClient | None = None,
     ) -> None:
         self.api_key = api_key
         self.webhook_secret = webhook_secret
         self.api_base = api_base.rstrip("/")
         self.timeout = float(timeout)
         self._transport = transport
+        self._http_client = http_client
 
     async def _request(
         self,
@@ -182,13 +188,13 @@ class StripeClient:
                 res = await res
             status_code, raw_body = res
         else:
-            status_code, raw_body = await asyncio.to_thread(
-                _urllib_request,
+            status_code, raw_body = await _httpx_request(
                 method.upper(),
                 url,
                 headers,
                 body,
                 self.timeout,
+                client=self._http_client,
             )
 
         parsed: dict[str, Any] = {}

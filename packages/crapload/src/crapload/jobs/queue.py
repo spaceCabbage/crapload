@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, overload
 
 from crapload.db.dialect import quote_ident
 from crapload.db.pool import DatabasePool
+from crapload.di import compile_callable, resolve_and_call
 from crapload.http.metrics import MetricsRegistry, default_registry
 from crapload.jobs.models import DeadLetterJob, JobRecord
 from crapload.logging import get_logger
@@ -82,14 +83,31 @@ class TaskDefinition:
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
         return self.fn(*args, **kwargs)
 
-    async def invoke(self, payload: dict[str, Any] | None = None) -> Any:
-        """Execute the task handler with a persisted JSON payload."""
+    async def invoke(
+        self,
+        payload: dict[str, Any] | None = None,
+        *,
+        di: Any = None,
+        app: Any = None,
+    ) -> Any:
+        """Execute the task handler with a persisted JSON payload and optional DI injection."""
         data = dict(payload or {})
         if "__args__" in data or "__kwargs__" in data:
             args = list(data.get("__args__", ()))
             kwargs = dict(data.get("__kwargs__", {}))
             result = self.fn(*args, **kwargs)
         else:
+            compiled = compile_callable(
+                self.fn,
+                known_types=getattr(di, "_known_types_by_name", None),
+            )
+            if any(p.name not in data for p in compiled.params):
+                return await resolve_and_call(
+                    self.fn,
+                    container=di,
+                    app=app,
+                    extra_kwargs=data,
+                )
             result = self.fn(**data)
         if inspect.isawaitable(result):
             return await result
@@ -231,10 +249,14 @@ class JobQueue:
         *,
         worker_id: str | None = None,
         metrics: MetricsRegistry | None = None,
+        di: Any = None,
+        app: Any = None,
     ) -> None:
         self.registry = registry or default_task_registry
         self.worker_id = worker_id or f"{socket.gethostname()}:{os.getpid()}"
         self.metrics = metrics or default_registry
+        self.di = di
+        self.app = app
 
     def claim_sql(self) -> str:
         """Return the Postgres ``FOR UPDATE SKIP LOCKED`` atomic claim SQL."""
@@ -369,7 +391,7 @@ class JobQueue:
         try:
             if definition is None:
                 raise LookupError(f"Unknown background task {job.task_name!r}")
-            await definition.invoke(job.payload)
+            await definition.invoke(job.payload, di=self.di, app=self.app)
         except Exception as exc:
             err_msg = f"{type(exc).__name__}: {exc}"
             tb_text = traceback.format_exc()

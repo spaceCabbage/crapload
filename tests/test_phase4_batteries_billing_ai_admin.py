@@ -643,31 +643,20 @@ async def test_flags_notifications_audit_errors_and_ssrf_alerts(monkeypatch: Any
 
     sent_alerts: list[tuple[str, bytes, dict[str, str]]] = []
 
+    import httpx
+
     monkeypatch.setattr(
         "socket.getaddrinfo",
         lambda host, port, *a, **kw: [(2, 1, 6, "", ("93.184.216.34", 443))],
     )
 
-    class _FakeHTTPResp:
-        status = 200
-
-        def read(self) -> bytes:
-            return b'{"ok":true}'
-
-        def __enter__(self) -> _FakeHTTPResp:
-            return self
-
-        def __exit__(self, *args: Any) -> None:
-            return None
-
-    def _fake_urlopen(req: Any, timeout: float = 10.0) -> _FakeHTTPResp:
-        sent_alerts.append((req.full_url, req.data or b"", dict(req.headers)))
-        return _FakeHTTPResp()
-
-    monkeypatch.setattr("urllib.request.urlopen", _fake_urlopen)
+    def _mock_alert_handler(request: httpx.Request) -> httpx.Response:
+        sent_alerts.append((str(request.url), request.content, dict(request.headers)))
+        return httpx.Response(200, json={"ok": True})
 
     dispatcher = AlertDispatcher(
         slack_url="https://hooks.slack.com/services/T0/B0/XX",
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(_mock_alert_handler)),
     )
     res_alert = await dispatcher.notify(title="500 Error", text="DB timeout", level="error")
     assert res_alert["slack"]["status"] == 200

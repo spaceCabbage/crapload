@@ -9,8 +9,11 @@ import {
   DataTable,
   EmptyState,
   Input,
+  Link,
   Modal,
   useHead,
+  useMutation,
+  useTransport,
   type DataTableColumn,
 } from '@crapload/client'
 import { PhUsers } from '@phosphor-icons/vue'
@@ -37,42 +40,28 @@ const columns: DataTableColumn[] = [
   { key: 'is_active', label: 'Active', sortable: true },
 ]
 
+const transport = useTransport()
 const inviteOpen = ref(false)
 const inviteEmail = ref('')
 const inviteStatus = ref('')
 const inviteError = ref('')
 
-function readCsrf(): string {
-  if (typeof document === 'undefined') return ''
-  for (const part of document.cookie.split(';')) {
-    const t = part.trim()
-    if (t.startsWith('csrftoken=')) return decodeURIComponent(t.slice(10))
-  }
-  return ''
-}
+const { mutateAsync: createInvite } = useMutation<unknown, { email: string; role: string }>(
+  (vars) => transport.post('/api/workspaces/invite', vars),
+)
 
 async function sendInvite() {
   inviteError.value = ''
   inviteStatus.value = ''
   try {
-    const csrf = readCsrf()
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-    if (csrf) headers['X-CSRF-Token'] = csrf
-    const res = await fetch('/api/workspaces/invite', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers,
-      body: JSON.stringify({ email: inviteEmail.value, role: 'member' }),
-    })
-    const data = await res.json()
-    if (!res.ok) {
-      inviteError.value = data.error || 'Could not send invite (check workspace header/auth).'
-      return
-    }
+    await createInvite({ email: inviteEmail.value, role: 'member' })
     inviteStatus.value = `Invite created for ${inviteEmail.value}`
     inviteEmail.value = ''
-  } catch {
-    inviteError.value = 'Network error sending invite'
+  } catch (err) {
+    inviteError.value =
+      err instanceof Error
+        ? err.message
+        : 'Could not send invite (check workspace header/auth).'
   }
 }
 </script>
@@ -105,12 +94,12 @@ async function sendInvite() {
         title="No directory members visible"
         description="Sign in as a staff or workspace member to view active accounts."
       >
-        <a
+        <Link
           href="/login"
           class="inline-flex rounded-xl bg-primary px-4 py-2 text-sm font-medium text-primary-foreground"
         >
           Sign In
-        </a>
+        </Link>
       </EmptyState>
     </Card>
 

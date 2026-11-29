@@ -1,18 +1,18 @@
-"""Pure-stdlib provider-agnostic async AI/LLM client with SSE streaming & LiveView push."""
+"""Provider-agnostic async AI/LLM client (pooled ``httpx``) with SSE streaming & LiveView push."""
 
 from __future__ import annotations
 
-import asyncio
 import inspect
 import json
 import re
-import ssl
-import urllib.error
 import urllib.parse
-import urllib.request
 from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
+
+import httpx
+
+from crapload.http.client import get_shared_http_client
 
 _DEFAULT_BASE_URLS: dict[str, str] = {
     "openai": "https://api.openai.com/v1",
@@ -106,19 +106,17 @@ def _extract_json(text: str, *, provider: str = "") -> Any:
         raise AIError("Model response is not valid JSON", provider=provider, details=text) from None
 
 
-def _urllib_post_json(
+async def _httpx_post_json(
     url: str,
     headers: dict[str, str],
     body: bytes,
     timeout: float,
+    *,
+    client: httpx.AsyncClient | None = None,
 ) -> tuple[int, str]:
-    req = urllib.request.Request(url, data=body, headers=headers, method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
-            return int(resp.status), resp.read().decode("utf-8", errors="replace")
-    except urllib.error.HTTPError as exc:
-        raw = exc.read().decode("utf-8", errors="replace") if exc.fp is not None else ""
-        return int(exc.code), raw
+    active_client = client or get_shared_http_client()
+    resp = await active_client.post(url, headers=headers, content=body, timeout=timeout)
+    return int(resp.status_code), resp.text
 
 
 async def _iter_http_sse_lines(
@@ -128,124 +126,38 @@ async def _iter_http_sse_lines(
     timeout: float,
     *,
     provider: str = "",
+    client: httpx.AsyncClient | None = None,
 ) -> AsyncIterator[str]:
-    """Pure-stdlib async HTTP/1.1 SSE line reader built on ``asyncio.open_connection``."""
+    """Stream SSE lines over pooled ``httpx.AsyncClient.stream``."""
     parsed = urllib.parse.urlparse(url)
     scheme = parsed.scheme.lower()
     if scheme not in {"http", "https"}:
         raise AIError(f"Unsupported URL scheme {parsed.scheme!r}", provider=provider)
-    host = parsed.hostname
-    if not host:
+    if not parsed.hostname:
         raise AIError(f"Missing host in URL {url!r}", provider=provider)
-    port = parsed.port or (443 if scheme == "https" else 80)
-    target_path = parsed.path or "/"
-    if parsed.query:
-        target_path = f"{target_path}?{parsed.query}"
 
-    ssl_ctx = ssl.create_default_context() if scheme == "https" else None
-    reader, writer = await asyncio.wait_for(
-        asyncio.open_connection(host, port, ssl=ssl_ctx),
+    req_headers = {
+        "Accept": "text/event-stream",
+        **headers,
+    }
+    active_client = client or get_shared_http_client()
+    async with active_client.stream(
+        "POST",
+        url,
+        headers=req_headers,
+        content=body,
         timeout=timeout,
-    )
-    try:
-        host_header = f"{host}:{port}" if parsed.port else host
-        req_headers = {
-            "Host": host_header,
-            "Accept": "text/event-stream",
-            "Connection": "close",
-            "Content-Length": str(len(body)),
-            **headers,
-        }
-        head_lines = [f"POST {target_path} HTTP/1.1"]
-        for k, v in req_headers.items():
-            head_lines.append(f"{k}: {v}")
-        raw_req = ("\r\n".join(head_lines) + "\r\n\r\n").encode("ascii") + body
-        writer.write(raw_req)
-        await writer.drain()
-
-        status_line = await asyncio.wait_for(reader.readline(), timeout=timeout)
-        if not status_line:
-            raise AIError("Empty HTTP response from AI provider", provider=provider)
-        parts = status_line.decode("latin-1").strip().split(" ", 2)
-        if len(parts) < 2:
-            raise AIError(f"Malformed HTTP status line: {status_line!r}", provider=provider)
-        status_code = int(parts[1])
-
-        resp_headers: dict[str, str] = {}
-        while True:
-            hdr_line = await asyncio.wait_for(reader.readline(), timeout=timeout)
-            if not hdr_line or hdr_line in (b"\r\n", b"\n"):
-                break
-            decoded = hdr_line.decode("latin-1").strip()
-            if ":" in decoded:
-                hname, hval = decoded.split(":", 1)
-                resp_headers[hname.strip().lower()] = hval.strip()
-
-        is_chunked = "chunked" in resp_headers.get("transfer-encoding", "").lower()
-
-        if status_code >= 400:
-            err_body = await _read_error_body(reader, is_chunked=is_chunked, timeout=timeout)
+    ) as resp:
+        if resp.status_code >= 400:
+            err_body = (await resp.aread()).decode("utf-8", errors="replace")
             raise AIError(
-                err_body or f"AI provider HTTP {status_code}",
-                status_code=status_code,
+                err_body or f"AI provider HTTP {resp.status_code}",
+                status_code=int(resp.status_code),
                 provider=provider,
                 details=err_body,
             )
-
-        if is_chunked:
-            buffer = b""
-            while True:
-                size_line = await asyncio.wait_for(reader.readline(), timeout=timeout)
-                if not size_line:
-                    break
-                size_hex = size_line.decode("latin-1").strip().split(";", 1)[0]
-                if not size_hex:
-                    continue
-                chunk_size = int(size_hex, 16)
-                if chunk_size == 0:
-                    break
-                chunk_data = await asyncio.wait_for(reader.readexactly(chunk_size), timeout=timeout)
-                await asyncio.wait_for(reader.readline(), timeout=timeout)
-                buffer += chunk_data
-                while b"\n" in buffer:
-                    line_bytes, buffer = buffer.split(b"\n", 1)
-                    yield line_bytes.decode("utf-8", errors="replace").rstrip("\r")
-            if buffer:
-                yield buffer.decode("utf-8", errors="replace").rstrip("\r")
-        else:
-            while True:
-                raw_line = await asyncio.wait_for(reader.readline(), timeout=timeout)
-                if not raw_line:
-                    break
-                yield raw_line.decode("utf-8", errors="replace").rstrip("\r\n")
-    finally:
-        writer.close()
-
-
-async def _read_error_body(
-    reader: asyncio.StreamReader,
-    *,
-    is_chunked: bool,
-    timeout: float,
-) -> str:
-    if not is_chunked:
-        raw = await asyncio.wait_for(reader.read(65536), timeout=timeout)
-        return raw.decode("utf-8", errors="replace")
-
-    chunks: list[bytes] = []
-    while True:
-        size_line = await asyncio.wait_for(reader.readline(), timeout=timeout)
-        if not size_line:
-            break
-        size_hex = size_line.decode("latin-1").strip().split(";", 1)[0]
-        if not size_hex:
-            continue
-        chunk_size = int(size_hex, 16)
-        if chunk_size == 0:
-            break
-        chunks.append(await asyncio.wait_for(reader.readexactly(chunk_size), timeout=timeout))
-        await asyncio.wait_for(reader.readline(), timeout=timeout)
-    return b"".join(chunks).decode("utf-8", errors="replace")
+        async for line in resp.aiter_lines():
+            yield line
 
 
 async def stream_to_live_socket(
@@ -322,6 +234,7 @@ class AIClient:
         headers: dict[str, str] | None = None,
         transport: CompleteTransport | None = None,
         stream_transport: StreamTransport | None = None,
+        http_client: httpx.AsyncClient | None = None,
     ) -> None:
         self.provider = provider.strip().lower()
         self.api_key = api_key
@@ -332,6 +245,7 @@ class AIClient:
         self.headers = dict(headers or {})
         self._transport = transport
         self._stream_transport = stream_transport
+        self._http_client = http_client
 
     def _is_openai_compatible(self) -> bool:
         return self.provider not in {"anthropic", "gemini"}
@@ -623,12 +537,12 @@ class AIClient:
                 res = await res
             status_code, raw_body = res
         else:
-            status_code, raw_body = await asyncio.to_thread(
-                _urllib_post_json,
+            status_code, raw_body = await _httpx_post_json(
                 url,
                 headers,
                 body,
                 self.timeout,
+                client=self._http_client,
             )
 
         if status_code >= 400:
@@ -686,6 +600,7 @@ class AIClient:
                 body,
                 self.timeout,
                 provider=self.provider,
+                client=self._http_client,
             )
 
         data_lines: list[str] = []

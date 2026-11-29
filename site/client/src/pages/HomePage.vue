@@ -10,7 +10,7 @@ defineProps<{
 useHead({
   title: 'crapload — The fullstack framework that ages well.',
   description:
-    'Clean-room MIT async Python 3.13+ and Vue 3 fullstack framework with 3 Python deps.',
+    'Clean-room MIT async Python 3.13+ and Vue 3 fullstack framework with 6 Python deps.',
 })
 
 const { resolvedTheme, setTheme } = useTheme()

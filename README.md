@@ -9,7 +9,7 @@
 [![Python 3.13+](https://img.shields.io/badge/Python-3.13%2B-3776AB?style=flat-square&logo=python&logoColor=white)](pyproject.toml)
 [![Vue 3](https://img.shields.io/badge/Vue-3.5-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white)](packages/crapload-client/package.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-6366F1?style=flat-square)](LICENSE)
-[![Python Runtime Deps: 3](https://img.shields.io/badge/Python_Runtime_Deps-3-10B981?style=flat-square)](pyproject.toml)
+[![Python Runtime Deps: 6](https://img.shields.io/badge/Python_Runtime_Deps-6-10B981?style=flat-square)](pyproject.toml)
 [![Valkey 8](https://img.shields.io/badge/Valkey-8_BSD--3--Clause-0EA5E9?style=flat-square)](starter/docker-compose.yml)
 
 [Getting Started](docs/GETTING_STARTED.md) · [Architecture](docs/ARCHITECTURE.md) · [Modules](docs/MODULES.md) · [Ops Playbook](docs/OPS_PLAYBOOK.md) · [AI Agent DX](docs/AI_AGENT_DX.md) · [Starter Template](starter/) · [Roadmap](ROADMAP.md)
@@ -18,9 +18,9 @@
 
 ---
 
-**Crapload** gives you Django/DRF developer ergonomics, Inertia-style Bun Vue 3 SSR, Elixir-style `LiveView` actors, offline-first `@crapload/client` sync, "stay-sane" Stripe billing, multi-provider AI streaming, a LiveView `/admin` Control Plane, and hardened Tailnet ops—built on **just 3 exact-pinned Python runtime dependencies** (`psycopg[binary]`, `uvicorn`, `wsproto`) and **zero JS state-management bloat**.
+**Crapload** gives you Django/DRF developer ergonomics, Inertia-style Bun Vue 3 SSR, Elixir-style `LiveView` actors, offline-first `@crapload/client` sync, "stay-sane" Stripe billing, multi-provider AI streaming, a LiveView `/admin` Control Plane, and hardened Tailnet ops—built on **just 6 exact-pinned Python runtime dependencies** (`psycopg[binary]`, `psycopg-pool`, `uvicorn[standard]`, `wsproto`, `cryptography`, `httpx`) and **zero JS state-management bloat**.
 
-Everything else—`.env` config, rotating JSONL logging, `scrypt`/HMAC crypto, ULIDs, async RESP2/RESP3 Valkey networking, async ORM + schema differ, HTTP/CSRF/Idempotency middleware, class-based views, Passkeys/WebAuthn, S3 SigV4 backups, Stripe REST client, AI SSE streaming, and a native MCP server—is pure Python 3.13+ stdlib.
+Everything else—`.env` config, rotating JSONL logging, `scrypt`/HMAC crypto, ULIDs, async RESP2/RESP3 Valkey networking, async ORM + schema differ, HTTP/CSRF/Idempotency middleware, class-based views, Passkeys/WebAuthn CBOR/COSE, S3 SigV4 backups, Stripe REST client, AI SSE parsing, and a native MCP server—is pure Python 3.13+ stdlib.
 
 ---
 

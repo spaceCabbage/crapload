@@ -1,6 +1,17 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { Alert, Button, Card, FormField, Input, useHead } from '@crapload/client'
+import {
+  Alert,
+  Button,
+  Card,
+  FormField,
+  Input,
+  Link,
+  router,
+  useHead,
+  useMutation,
+  useTransport,
+} from '@crapload/client'
 import { PhArrowRight, PhLockKey, PhSignIn } from '@phosphor-icons/vue'
 
 const props = defineProps<{
@@ -10,43 +21,23 @@ const props = defineProps<{
 
 useHead({ title: `Sign In — ${props.appName}` })
 
+const transport = useTransport()
 const email = ref('')
 const password = ref('')
 const error = ref('')
-const loading = ref(false)
 
-function readCsrf(): string {
-  if (typeof document === 'undefined') return ''
-  for (const part of document.cookie.split(';')) {
-    const t = part.trim()
-    if (t.startsWith('csrftoken=')) return decodeURIComponent(t.slice(10))
-  }
-  return ''
-}
+const { mutateAsync: login, isPending: loading } = useMutation<
+  unknown,
+  { email: string; password: string }
+>((vars) => transport.post('/api/auth/login', vars))
 
 async function submitLogin() {
   error.value = ''
-  loading.value = true
   try {
-    const csrf = readCsrf()
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-    if (csrf) headers['X-CSRF-Token'] = csrf
-    const res = await fetch('/api/auth/login', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers,
-      body: JSON.stringify({ email: email.value, password: password.value }),
-    })
-    const data = await res.json()
-    if (!res.ok) {
-      error.value = data.error || 'Sign-in failed'
-      return
-    }
-    window.location.href = '/dashboard'
-  } catch {
-    error.value = 'Network error signing in'
-  } finally {
-    loading.value = false
+    await login({ email: email.value, password: password.value })
+    await router.visit('/dashboard')
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : 'Sign-in failed'
   }
 }
 </script>
@@ -84,10 +75,10 @@ async function submitLogin() {
       </form>
 
       <div class="flex items-center justify-between border-t border-border pt-4 text-xs text-muted-foreground">
-        <a href="/" class="hover:text-foreground">Back home</a>
-        <a v-if="allowRegistration" href="/register" class="font-medium text-primary hover:underline">
+        <Link href="/" class="hover:text-foreground">Back home</Link>
+        <Link v-if="allowRegistration" href="/register" class="font-medium text-primary hover:underline">
           Create an account
-        </a>
+        </Link>
       </div>
     </Card>
   </main>

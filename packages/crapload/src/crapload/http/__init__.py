@@ -3,6 +3,12 @@
 from __future__ import annotations
 
 from crapload.http.app import CraploadApp
+from crapload.http.client import (
+    close_shared_http_client,
+    create_http_client,
+    get_shared_http_client,
+    post_with_ssrf_guard,
+)
 from crapload.http.exceptions import (
     BadRequestError,
     ConflictError,
@@ -86,8 +92,12 @@ __all__ = [
     "TooManyRequestsError",
     "UnauthorizedError",
     "ValidationFailedError",
+    "close_shared_http_client",
+    "create_http_client",
     "default_registry",
+    "get_shared_http_client",
     "include",
     "path",
+    "post_with_ssrf_guard",
     "render_prometheus",
 ]

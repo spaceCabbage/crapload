@@ -1,21 +1,21 @@
-"""Pure-Python OAuth2 PKCE flow and Google / GitHub provider integrations."""
+"""OAuth2 PKCE flow and Google / GitHub provider integrations powered by ``httpx``."""
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import hashlib
 import json
-import urllib.error
 import urllib.parse
-import urllib.request
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
+
+import httpx
 
 from crapload.auth.models import OAuthAccount
 from crapload.auth.sessions import SessionManager, _resolve_default_db_or_none, serialize_user
 from crapload.cbv import AllowAny, APIView
 from crapload.config import Settings
+from crapload.http.client import get_shared_http_client
 from crapload.http.exceptions import (
     BadRequestError,
     ForbiddenError,
@@ -73,13 +73,14 @@ class OAuthUserProfile:
     raw_profile: dict[str, Any]
 
 
-def _http_request_json(
+async def _http_request_json(
     url: str,
     *,
     method: str = "GET",
     data: dict[str, str] | None = None,
     headers: dict[str, str] | None = None,
     timeout: float = 10.0,
+    client: httpx.AsyncClient | None = None,
 ) -> Any:
     encoded = urllib.parse.urlencode(data).encode("utf-8") if data is not None else None
     req_headers = {"Accept": "application/json", "User-Agent": "crapload-oauth/1.0"}
@@ -87,16 +88,23 @@ def _http_request_json(
         req_headers.update(headers)
     if encoded is not None:
         req_headers.setdefault("Content-Type", "application/x-www-form-urlencoded")
-    req = urllib.request.Request(url, data=encoded, headers=req_headers, method=method)
+    active_client = client or get_shared_http_client()
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read().decode("utf-8")
-            return json.loads(raw)
-    except urllib.error.HTTPError as exc:
-        raise BadRequestError(
-            f"OAuth provider HTTP error {exc.code}", code="oauth_provider_error"
-        ) from exc
-    except (urllib.error.URLError, ValueError, TimeoutError) as exc:
+        resp = await active_client.request(
+            method,
+            url,
+            content=encoded,
+            headers=req_headers,
+            timeout=timeout,
+        )
+        if resp.status_code >= 400:
+            raise BadRequestError(
+                f"OAuth provider HTTP error {resp.status_code}", code="oauth_provider_error"
+            )
+        return resp.json()
+    except BadRequestError:
+        raise
+    except (httpx.HTTPError, ValueError) as exc:
         raise ServiceUnavailableError(
             "OAuth provider request failed", code="oauth_provider_unavailable"
         ) from exc
@@ -111,9 +119,16 @@ class OAuthProvider:
     userinfo_url: str = ""
     scopes: tuple[str, ...] = ()
 
-    def __init__(self, *, client_id: str, client_secret: str) -> None:
+    def __init__(
+        self,
+        *,
+        client_id: str,
+        client_secret: str,
+        http_client: httpx.AsyncClient | None = None,
+    ) -> None:
         self.client_id = client_id
         self.client_secret = client_secret
+        self._http_client = http_client
 
     def build_authorize_url(
         self,
@@ -150,11 +165,11 @@ class OAuthProvider:
             "grant_type": "authorization_code",
             "code_verifier": code_verifier,
         }
-        res = await asyncio.to_thread(
-            _http_request_json,
+        res = await _http_request_json(
             self.token_url,
             method="POST",
             data=payload,
+            client=self._http_client,
         )
         if not isinstance(res, dict) or "access_token" not in res:
             raise BadRequestError("OAuth token exchange failed", code="oauth_token_error")
@@ -175,10 +190,10 @@ class GoogleOAuthProvider(OAuthProvider):
     scopes = ("openid", "email", "profile")
 
     async def fetch_userinfo(self, access_token: str) -> OAuthUserProfile:
-        raw = await asyncio.to_thread(
-            _http_request_json,
+        raw = await _http_request_json(
             self.userinfo_url,
             headers={"Authorization": f"Bearer {access_token}"},
+            client=self._http_client,
         )
         if not isinstance(raw, dict) or not raw.get("sub"):
             raise BadRequestError("Invalid Google userinfo response", code="oauth_profile_error")
@@ -208,15 +223,21 @@ class GitHubOAuthProvider(OAuthProvider):
             "Authorization": f"Bearer {access_token}",
             "Accept": "application/vnd.github+json",
         }
-        raw = await asyncio.to_thread(_http_request_json, self.userinfo_url, headers=headers)
+        raw = await _http_request_json(
+            self.userinfo_url,
+            headers=headers,
+            client=self._http_client,
+        )
         if not isinstance(raw, dict) or raw.get("id") is None:
             raise BadRequestError("Invalid GitHub userinfo response", code="oauth_profile_error")
 
         email = str(raw.get("email") or "").strip().lower()
         email_verified = bool(email)
         if not email:
-            emails_raw = await asyncio.to_thread(
-                _http_request_json, self.emails_url, headers=headers
+            emails_raw = await _http_request_json(
+                self.emails_url,
+                headers=headers,
+                client=self._http_client,
             )
             if isinstance(emails_raw, list):
                 primary = next(

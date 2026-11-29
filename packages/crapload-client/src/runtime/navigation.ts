@@ -511,6 +511,7 @@ export type PagesRegistry = Record<string, PageLoader>
 
 export interface CreateCraploadAppOptions {
   pages: PagesRegistry
+  rootComponent?: Component
   rootId?: string
   resolve?: (name: string, pages: PagesRegistry) => PageLoader | Promise<Component>
   setup?: (ctx: {
@@ -603,11 +604,16 @@ export async function createCraploadApp(options: CreateCraploadAppOptions) {
     name: 'CraploadRoot',
     setup() {
       return () => {
-        if (!activeComponent.value) return null
-        return h(activeComponent.value, {
-          key: router.currentPage.value.url,
-          ...router.currentPage.value.props,
-        })
+        const pageVNode = activeComponent.value
+          ? h(activeComponent.value, {
+              key: router.currentPage.value.url,
+              ...router.currentPage.value.props,
+            })
+          : null
+        if (options.rootComponent) {
+          return h(options.rootComponent, null, { default: () => pageVNode })
+        }
+        return pageVNode
       }
     },
   })

@@ -1,8 +1,7 @@
-"""Pure-stdlib asyncio connection pool over psycopg.AsyncConnection."""
+"""Async PostgreSQL connection pool backed by ``psycopg_pool.AsyncConnectionPool``."""
 
 from __future__ import annotations
 
-import asyncio
 import time
 from collections.abc import AsyncGenerator, Mapping, Sequence
 from contextlib import asynccontextmanager
@@ -11,42 +10,71 @@ from typing import Any
 
 import psycopg
 from psycopg.rows import dict_row
+from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
 from crapload.db.dialect import quote_ident
 from crapload.db.profiler import current_profiler, record_query
 
 type Params = Sequence[Any] | Mapping[str, Any] | None
 
-_active_tx_conn: ContextVar[psycopg.AsyncConnection[dict[str, Any]] | None] = ContextVar(
-    "_crapload_active_tx_conn",
-    default=None,
-)
-_active_tx_depth: ContextVar[int] = ContextVar(
-    "_crapload_active_tx_depth",
-    default=0,
-)
-
 
 class DatabasePool:
-    """Async PostgreSQL connection pool built on asyncio.Queue and psycopg.AsyncConnection."""
+    """Async PostgreSQL connection pool built on ``psycopg_pool.AsyncConnectionPool``."""
 
-    def __init__(self, dsn: str, min_size: int = 2, max_size: int = 10) -> None:
+    def __init__(
+        self,
+        dsn: str,
+        min_size: int = 2,
+        max_size: int = 10,
+        *,
+        timeout: float = 30.0,
+        max_lifetime: float = 3600.0,
+        max_idle: float = 600.0,
+        reconnect_timeout: float = 300.0,
+    ) -> None:
         if min_size < 0:
             raise ValueError("min_size must be >= 0")
         if max_size < 1:
             raise ValueError("max_size must be >= 1")
         if min_size > max_size:
             raise ValueError("min_size must be <= max_size")
+        if timeout <= 0:
+            raise ValueError("timeout must be > 0")
 
         self._dsn = dsn
         self._min_size = min_size
         self._max_size = max_size
-        self._queue: asyncio.Queue[psycopg.AsyncConnection[dict[str, Any]]] = asyncio.Queue(
-            maxsize=max_size
-        )
-        self._semaphore = asyncio.Semaphore(max_size)
+        self._timeout = float(timeout)
+        self._max_lifetime = float(max_lifetime)
+        self._max_idle = float(max_idle)
+        self._reconnect_timeout = float(reconnect_timeout)
         self._opened = False
         self._closed = False
+
+        # Pool-scoped transaction ContextVars prevent cross-pool state collisions.
+        self._tx_conn_var: ContextVar[psycopg.AsyncConnection[dict[str, Any]] | None] = ContextVar(
+            f"_crapload_tx_conn_{id(self)}",
+            default=None,
+        )
+        self._tx_depth_var: ContextVar[int] = ContextVar(
+            f"_crapload_tx_depth_{id(self)}",
+            default=0,
+        )
+
+        self._pool: AsyncConnectionPool[psycopg.AsyncConnection[dict[str, Any]]] = (
+            AsyncConnectionPool(
+                conninfo=self._dsn,
+                min_size=self._min_size,
+                max_size=self._max_size,
+                timeout=self._timeout,
+                max_lifetime=self._max_lifetime,
+                max_idle=self._max_idle,
+                reconnect_timeout=self._reconnect_timeout,
+                check=AsyncConnectionPool.check_connection,
+                open=False,
+                kwargs={"autocommit": True, "row_factory": dict_row},
+            )
+        )
 
     async def _create_connection(self) -> psycopg.AsyncConnection[dict[str, Any]]:
         return await psycopg.AsyncConnection.connect(
@@ -56,80 +84,48 @@ class DatabasePool:
         )
 
     async def open(self) -> None:
-        """Pre-warm the pool with min_size connections."""
+        """Open the underlying ``AsyncConnectionPool`` and wait for ``min_size`` readiness."""
         if self._opened and not self._closed:
             return
         self._closed = False
-        while self._queue.qsize() < self._min_size:
-            conn = await self._create_connection()
-            self._queue.put_nowait(conn)
+        await self._pool.open(wait=True, timeout=self._timeout)
         self._opened = True
 
     async def close(self) -> None:
-        """Close all idle pooled connections and mark the pool closed."""
+        """Close all pooled connections and mark the pool closed."""
         self._closed = True
         self._opened = False
-        while not self._queue.empty():
-            try:
-                conn = self._queue.get_nowait()
-            except asyncio.QueueEmpty:
-                break
-            if not conn.closed:
-                await conn.close()
+        await self._pool.close()
 
     @asynccontextmanager
-    async def acquire(self) -> AsyncGenerator[psycopg.AsyncConnection[dict[str, Any]]]:
-        """Acquire a connection from the pool, or reuse the active transaction connection."""
-        tx_conn = _active_tx_conn.get()
+    async def acquire(
+        self,
+        *,
+        timeout: float | None = None,
+    ) -> AsyncGenerator[psycopg.AsyncConnection[dict[str, Any]]]:
+        """Acquire a connection from the pool, or reuse this pool's active transaction."""
+        tx_conn = self._tx_conn_var.get()
         if tx_conn is not None:
             yield tx_conn
             return
 
         if self._closed:
             raise RuntimeError("DatabasePool is closed")
+        if not self._opened:
+            await self.open()
 
-        await self._semaphore.acquire()
-        conn: psycopg.AsyncConnection[dict[str, Any]] | None = None
-        try:
-            while not self._queue.empty():
-                try:
-                    candidate = self._queue.get_nowait()
-                except asyncio.QueueEmpty:
-                    break
-                if candidate.closed or candidate.broken:
-                    if not candidate.closed:
-                        await candidate.close()
-                    continue
-                conn = candidate
-                break
-
-            if conn is None:
-                conn = await self._create_connection()
-
+        async with self._pool.connection(timeout=timeout) as conn:
             yield conn
-        finally:
-            try:
-                if conn is not None:
-                    if self._closed or conn.closed or conn.broken:
-                        if not conn.closed:
-                            await conn.close()
-                    else:
-                        try:
-                            self._queue.put_nowait(conn)
-                        except asyncio.QueueFull:
-                            await conn.close()
-            finally:
-                self._semaphore.release()
 
     @asynccontextmanager
     async def transaction(self) -> AsyncGenerator[psycopg.AsyncConnection[dict[str, Any]]]:
         """Run a block inside a database transaction, using SAVEPOINTs for nesting."""
-        existing = _active_tx_conn.get()
+        existing = self._tx_conn_var.get()
         if existing is not None:
-            depth = _active_tx_depth.get() + 1
+            depth = self._tx_depth_var.get() + 1
             sp_name = quote_ident(f"_crapload_sp_{depth}")
             await existing.execute(f"SAVEPOINT {sp_name}")
-            depth_token = _active_tx_depth.set(depth)
+            depth_token = self._tx_depth_var.set(depth)
             try:
                 yield existing
             except BaseException:
@@ -138,13 +134,13 @@ class DatabasePool:
             else:
                 await existing.execute(f"RELEASE SAVEPOINT {sp_name}")
             finally:
-                _active_tx_depth.reset(depth_token)
+                self._tx_depth_var.reset(depth_token)
             return
 
         async with self.acquire() as conn:
             await conn.execute("BEGIN")
-            conn_token = _active_tx_conn.set(conn)
-            depth_token = _active_tx_depth.set(1)
+            conn_token = self._tx_conn_var.set(conn)
+            depth_token = self._tx_depth_var.set(1)
             try:
                 yield conn
             except BaseException:
@@ -154,8 +150,47 @@ class DatabasePool:
             else:
                 await conn.execute("COMMIT")
             finally:
-                _active_tx_depth.reset(depth_token)
-                _active_tx_conn.reset(conn_token)
+                self._tx_depth_var.reset(depth_token)
+                self._tx_conn_var.reset(conn_token)
+
+    @asynccontextmanager
+    async def ephemeral_transaction(
+        self,
+    ) -> AsyncGenerator[psycopg.AsyncConnection[dict[str, Any]]]:
+        """Run a block in an isolated transaction + savepoint and always roll back on exit."""
+        existing = self._tx_conn_var.get()
+        if existing is not None:
+            depth = self._tx_depth_var.get() + 1
+            sp_name = quote_ident(f"_crapload_ephemeral_{depth}")
+            await existing.execute(f"SAVEPOINT {sp_name}")
+            depth_token = self._tx_depth_var.set(depth)
+            try:
+                yield existing
+            finally:
+                try:
+                    if not existing.closed:
+                        await existing.execute(f"ROLLBACK TO SAVEPOINT {sp_name}")
+                        await existing.execute(f"RELEASE SAVEPOINT {sp_name}")
+                finally:
+                    self._tx_depth_var.reset(depth_token)
+            return
+
+        async with self.acquire() as conn:
+            await conn.execute("BEGIN")
+            sp_name = quote_ident("_crapload_ephemeral_1")
+            await conn.execute(f"SAVEPOINT {sp_name}")
+            conn_token = self._tx_conn_var.set(conn)
+            depth_token = self._tx_depth_var.set(1)
+            try:
+                yield conn
+            finally:
+                try:
+                    if not conn.closed:
+                        await conn.execute(f"ROLLBACK TO SAVEPOINT {sp_name}")
+                        await conn.execute("ROLLBACK")
+                finally:
+                    self._tx_depth_var.reset(depth_token)
+                    self._tx_conn_var.reset(conn_token)
 
     async def execute(self, sql: str, params: Params = None) -> int:
         """Execute a SQL statement and return the affected rowcount."""
@@ -207,4 +242,4 @@ class DatabasePool:
                 await conn.close()
 
 
-__all__ = ["DatabasePool"]
+__all__ = ["DatabasePool", "PoolTimeout"]

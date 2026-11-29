@@ -322,7 +322,7 @@ async def test_official_site_routes_docs_llmstxt_and_demo() -> None:
         home_md = await client.get("/", headers={"accept": "text/markdown"})
         assert home_md.status_code == 200
         assert "text/markdown" in home_md.headers.get("content-type", "")
-        assert "3 Python runtime dependencies" in home_md.text
+        assert "6 Python runtime dependencies" in home_md.text
 
         # 2. Docs hub + TOC + raw .md + Accept: text/markdown
         docs_idx = await client.get("/docs")

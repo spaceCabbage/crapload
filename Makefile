@@ -57,6 +57,6 @@ check:
 	@uv run ruff format --check packages tests site starter/server
 	@uv run ruff check packages tests site starter/server
 	@uv run crapload doctor --json >/dev/null
-	@if [ -d packages/crapload-client/node_modules ]; then bun run --cwd packages/crapload-client format:check && bun run --cwd packages/crapload-client typecheck; fi
+	@if [ -d packages/crapload-client/node_modules ]; then bun run --cwd packages/crapload-client format:check && bun run --cwd packages/crapload-client typecheck && bun run --cwd packages/crapload-client test; fi
 	@uv run pytest -v
 	@echo "✅ All checks passed"

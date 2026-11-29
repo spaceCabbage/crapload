@@ -101,12 +101,13 @@ class _InMemDB:
 
 
 def test_core_architecture_dependency_diet_and_layer_invariants() -> None:
-    """Lock down 3 runtime deps, acyclic framework layers, skinny views, and file limits."""
+    """Lock down 6 runtime deps, acyclic framework layers, skinny views, and file limits."""
     pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     deps = pyproject["project"]["dependencies"]
     dep_names = {re.split(r"[=<>!~\\[]", d, maxsplit=1)[0].strip().lower() for d in deps}
-    assert dep_names == {"psycopg", "uvicorn", "wsproto"}
-    assert len(deps) == 3
+    assert dep_names == {"psycopg", "psycopg-pool", "uvicorn", "wsproto", "cryptography", "httpx"}
+    assert len(deps) == 6
+    assert all("==" in d for d in deps), f"All runtime deps must be exact-pinned: {deps}"
 
     pkg_root = REPO_ROOT / "packages" / "crapload" / "src" / "crapload"
     assert check_framework_layer_boundaries(pkg_root) == []
@@ -124,7 +125,9 @@ def test_core_architecture_dependency_diet_and_layer_invariants() -> None:
         "starter/Makefile",
         "packages/crapload/src/crapload/scaffold.py",
     ):
-        assert "seahorse-acoustic" not in (REPO_ROOT / rel).read_text(encoding="utf-8")
+        text = (REPO_ROOT / rel).read_text(encoding="utf-8")
+        assert "seahorse-acoustic" not in text
+        assert "chmod 777" not in text
 
     for rel in (
         "starter/docker-compose.yml",
@@ -362,6 +365,24 @@ async def test_scaffold_new_includes_13_pages_guardrails_and_starter_routes(
             if morsel is not None:
                 csrf = morsel.value
 
+        # Unauthenticated /api/ai/assist must fail closed (401)
+        ai_unauth = await client.post(
+            "/api/ai/assist",
+            headers={"X-CSRF-Token": csrf, "Sec-Fetch-Site": "same-origin"},
+            json={"prompt": "Hello Crapload"},
+        )
+        assert ai_unauth.status_code == 401
+
+        # Authenticated /api/ai/assist returns demo_mode=True in development without API key
+        from crapload.rbac import User
+
+        demo_user = User(id="01TESTUSER0000000000000001", email="demo@example.com", is_active=True)
+
+        async def _attach_demo_user(request: Any, call_next: Any) -> Any:
+            request.user = demo_user
+            return await call_next(request)
+
+        starter_app.middleware.insert(-2, _attach_demo_user)
         ai_res = await client.post(
             "/api/ai/assist",
             headers={"X-CSRF-Token": csrf, "Sec-Fetch-Site": "same-origin"},

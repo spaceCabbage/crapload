@@ -1012,7 +1012,7 @@ def render_homepage_html(
             <p class="hero-sub">
               Django/DRF ergonomics, Inertia + Bun Vue SSR, Elixir-style <code>LiveView</code>,
               stay-sane Stripe sync, multi-provider AI streaming, and hardened Tailnet ops — built on
-              <strong>just 3 Python dependencies</strong> and <strong>zero JS framework bloat</strong>.
+              <strong>just 6 Python dependencies</strong> and <strong>zero JS framework bloat</strong>.
             </p>
             <div style="display:flex;gap:0.75rem;flex-wrap:wrap;">
               <a href="/docs/getting-started" class="btn btn-primary">Read the Guide</a>
@@ -1038,8 +1038,8 @@ def render_homepage_html(
 
         <div class="metrics-strip">
           <div class="metric-pill">
-            <div class="metric-val">3 Python Deps</div>
-            <div class="metric-lbl">psycopg, uvicorn, wsproto — stdlib everywhere else</div>
+            <div class="metric-val">6 Python Deps</div>
+            <div class="metric-lbl">psycopg, psycopg-pool, uvicorn, wsproto, cryptography, httpx</div>
           </div>
           <div class="metric-pill">
             <div class="metric-val">0 JS State Bloat</div>
@@ -1154,7 +1154,7 @@ def render_homepage_html(
             <tbody>
               <tr>
                 <td><strong>Python Runtime Deps</strong></td>
-                <td>3 exact-pinned packages (<code>psycopg</code>, <code>uvicorn</code>, <code>wsproto</code>)</td>
+                <td>6 exact-pinned packages (<code>psycopg</code>, <code>psycopg-pool</code>, <code>uvicorn[standard]</code>, <code>wsproto</code>, <code>cryptography</code>, <code>httpx</code>)</td>
                 <td>40–120+ transitive packages (Pydantic, Starlette, Redis, Celery, Boto3, etc.)</td>
               </tr>
               <tr>
@@ -1186,7 +1186,7 @@ def render_homepage_html(
 
     description = (
         "Clean-room MIT async Python 3.13+ and Vue 3 fullstack framework built on "
-        "just 3 Python dependencies and zero JS framework bloat."
+        "just 6 Python dependencies and zero JS framework bloat."
     )
     json_ld = {
         "@context": "https://schema.org",

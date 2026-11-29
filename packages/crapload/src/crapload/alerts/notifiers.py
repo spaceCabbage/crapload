@@ -1,8 +1,7 @@
-"""Pure-stdlib SSRF-safe outbound alerting for Slack, Discord, Telegram, and webhooks."""
+"""SSRF-safe outbound alerting (``httpx``) for Slack, Discord, Telegram, and webhooks."""
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import hmac
 import html
@@ -10,12 +9,13 @@ import ipaddress
 import json
 import socket
 import time
-import urllib.error
-import urllib.request
 from collections.abc import Mapping
 from typing import Any
 from urllib.parse import urlparse
 
+import httpx
+
+from crapload.http.client import post_with_ssrf_guard
 from crapload.logging import get_logger
 
 _logger = get_logger("alerts")
@@ -144,36 +144,15 @@ def sign_webhook_payload(
     return ts, f"sha256={digest}"
 
 
-class _SSRFRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """Redirect handler re-validating redirect target URLs against SSRF."""
-
-    def __init__(self, *, allow_private: bool) -> None:
-        self._allow_private = allow_private
-
-    def redirect_request(
-        self,
-        req: urllib.request.Request,
-        fp: Any,
-        code: int,
-        msg: str,
-        headers: Mapping[str, str],
-        newurl: str,
-    ) -> urllib.request.Request | None:
-        validate_outbound_url(newurl, allow_private=self._allow_private)
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
-
-
-_ORIG_URLOPEN = urllib.request.urlopen
-
-
-def _send_raw_webhook_sync(
+async def _send_raw_webhook(
     url: str,
     body: bytes,
     headers: Mapping[str, str] | None,
     timeout: float,
     allow_private: bool,
+    *,
+    client: httpx.AsyncClient | None = None,
 ) -> dict[str, Any]:
-    validated = validate_outbound_url(url, allow_private=allow_private)
     req_headers: dict[str, str] = {
         "Content-Type": "application/json; charset=utf-8",
         "Accept": "application/json",
@@ -182,40 +161,25 @@ def _send_raw_webhook_sync(
     if headers:
         req_headers.update({str(k): str(v) for k, v in headers.items()})
 
-    req = urllib.request.Request(validated, data=body, headers=req_headers, method="POST")
-    try:
-        if urllib.request.urlopen is not _ORIG_URLOPEN:
-            ctx = urllib.request.urlopen(req, timeout=timeout)
-        else:
-            opener = urllib.request.build_opener(_SSRFRedirectHandler(allow_private=allow_private))
-            ctx = opener.open(req, timeout=timeout)
-        with ctx as resp:
-            status = getattr(resp, "status", 200)
-            raw = resp.read()
-    except urllib.error.HTTPError as exc:
-        err_body = exc.read().decode("utf-8", errors="replace") if exc.fp else ""
-        raise RuntimeError(f"Alert endpoint returned HTTP {exc.code}: {err_body}") from exc
+    resp = await post_with_ssrf_guard(
+        url,
+        content=body,
+        headers=req_headers,
+        timeout=timeout,
+        validate_url=lambda target: validate_outbound_url(target, allow_private=allow_private),
+        client=client,
+    )
+    if resp.status_code >= 400:
+        raise RuntimeError(f"Alert endpoint returned HTTP {resp.status_code}: {resp.text}")
 
     parsed_body: Any = None
-    if raw:
+    if resp.content:
         try:
-            parsed_body = json.loads(raw.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
-            parsed_body = raw.decode("utf-8", errors="replace")
+            parsed_body = resp.json()
+        except ValueError:
+            parsed_body = resp.text
 
-    return {"status": int(status), "body": parsed_body}
-
-
-def _send_http_json_sync(
-    url: str,
-    payload: Mapping[str, Any],
-    *,
-    headers: Mapping[str, str] | None = None,
-    timeout: float = 10.0,
-    allow_private: bool = False,
-) -> dict[str, Any]:
-    body = json.dumps(payload, separators=(",", ":"), default=str).encode("utf-8")
-    return _send_raw_webhook_sync(url, body, headers, timeout, allow_private)
+    return {"status": int(resp.status_code), "body": parsed_body}
 
 
 class AlertDispatcher:
@@ -232,6 +196,7 @@ class AlertDispatcher:
         telegram_chat_id: str = "",
         webhook_url: str = "",
         webhook_secret: str = "",
+        http_client: httpx.AsyncClient | None = None,
     ) -> None:
         self.timeout = float(timeout)
         self.allow_private = bool(allow_private)
@@ -241,6 +206,7 @@ class AlertDispatcher:
         self.telegram_chat_id = telegram_chat_id
         self.webhook_url = webhook_url
         self.webhook_secret = webhook_secret
+        self._http_client = http_client
 
     async def _post_json(
         self,
@@ -251,13 +217,14 @@ class AlertDispatcher:
         allow_private: bool | None = None,
     ) -> dict[str, Any]:
         effective_allow_private = self.allow_private if allow_private is None else allow_private
-        return await asyncio.to_thread(
-            _send_http_json_sync,
+        body = json.dumps(payload, separators=(",", ":"), default=str).encode("utf-8")
+        return await _send_raw_webhook(
             url,
-            payload,
-            headers=headers,
-            timeout=self.timeout,
-            allow_private=effective_allow_private,
+            body,
+            headers,
+            self.timeout,
+            effective_allow_private,
+            client=self._http_client,
         )
 
     async def send_slack(
@@ -380,13 +347,13 @@ class AlertDispatcher:
             req_headers["X-Crapload-Timestamp"] = ts
             req_headers["X-Crapload-Signature"] = sig
             effective_allow_private = self.allow_private if allow_private is None else allow_private
-            return await asyncio.to_thread(
-                _send_raw_webhook_sync,
+            return await _send_raw_webhook(
                 url,
                 body_bytes,
                 req_headers,
                 self.timeout,
                 effective_allow_private,
+                client=self._http_client,
             )
 
         return await self._post_json(

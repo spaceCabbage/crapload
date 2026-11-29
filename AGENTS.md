@@ -9,13 +9,16 @@ Instructions for AI agents developing and maintaining the `crapload` framework i
 - **Reference repo**: `foolstack/` is kept gitignored at repo root strictly as read-only design inspiration. **Never modify `foolstack/`**.
 
 ## 2. Strict Dependency & Stdlib Rules
-- **Python runtime dependencies** in `pyproject.toml` MUST stay strictly at **3 exact-pinned packages**:
+- **Python runtime dependencies** in `pyproject.toml` MUST stay strictly at **6 exact-pinned packages**:
   1. `psycopg[binary]` (ONLY imported inside `crapload.db.pool`)
-  2. `uvicorn` (ONLY imported when serving/running ASGI server)
-  3. `wsproto` (ONLY imported inside the Phase 2 WebSocket transport)
+  2. `psycopg-pool` (ONLY imported inside `crapload.db.pool`)
+  3. `uvicorn[standard]` (ONLY imported when serving/running ASGI server)
+  4. `wsproto` (ONLY imported inside `crapload.ws`)
+  5. `cryptography` (ONLY imported inside `crapload.utils.crypto`, `crapload.auth.passkeys`, and `crapload.pwa.push`)
+  6. `httpx` (ONLY imported in HTTP/integration/battery layers — forbidden in `utils`, `config`, `db`, `redis`, `orm`, `migrate`)
 - **Everything else in `packages/crapload` MUST use Python 3.13+ standard library only**:
-  - `.env` parsing (`crapload.config`), colored + JSON rotating logs (`crapload.logging`), async RESP2/RESP3 Redis client (`crapload.redis`), scrypt/HMAC crypto (`crapload.utils.crypto`), ULIDs (`crapload.utils.ulid`), schema validation (`crapload.cbv.schema`), ORM/migrations (`crapload.orm`, `crapload.migrate`), ASGI router/middleware/CBVs (`crapload.http`, `crapload.cbv`).
-  - **Never** add `django`, `pydantic`, `starlette`, `fastapi`, `redis`, `loguru`, `python-dotenv`, `sqlalchemy`, or `psycopg_pool`.
+  - `.env` parsing (`crapload.config`), colored + JSON rotating logs (`crapload.logging`), async RESP2/RESP3 Redis client (`crapload.redis`), scrypt/HMAC crypto (`crapload.utils.crypto`), ULIDs (`crapload.utils.ulid`), schema validation (`crapload.cbv.schema`), ORM/migrations (`crapload.orm`, `crapload.migrate`), ASGI router/middleware/CBVs (`crapload.http`, `crapload.cbv`), and `crapload.di`.
+  - **Never** add `django`, `pydantic`, `starlette`, `fastapi`, `redis`, `loguru`, `python-dotenv`, `sqlalchemy`, `requests`, `aiohttp`, `boto3`, `stripe`, `openai`, or `celery`.
 - **Frontend (`packages/crapload-client` / starter)**: Keep strictly minimal pinned `vue`, `@phosphor-icons/vue`, `tailwindcss`, `@tailwindcss/vite`, `vite`, `@vitejs/plugin-vue`, `typescript`, `vue-tsc`. No `axios`, `pinia`, `@tanstack/vue-query`, `vue-router`, or `@unhead/vue`.
 
 ## 3. Repository Layout

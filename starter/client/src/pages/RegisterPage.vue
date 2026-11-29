@@ -1,6 +1,17 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { Alert, Button, Card, FormField, Input, useHead } from '@crapload/client'
+import {
+  Alert,
+  Button,
+  Card,
+  FormField,
+  Input,
+  Link,
+  router,
+  useHead,
+  useMutation,
+  useTransport,
+} from '@crapload/client'
 import { PhUserPlus } from '@phosphor-icons/vue'
 
 const props = defineProps<{
@@ -10,43 +21,23 @@ const props = defineProps<{
 
 useHead({ title: `Create Account — ${props.appName}` })
 
+const transport = useTransport()
 const email = ref('')
 const password = ref('')
 const error = ref('')
-const loading = ref(false)
 
-function readCsrf(): string {
-  if (typeof document === 'undefined') return ''
-  for (const part of document.cookie.split(';')) {
-    const t = part.trim()
-    if (t.startsWith('csrftoken=')) return decodeURIComponent(t.slice(10))
-  }
-  return ''
-}
+const { mutateAsync: register, isPending: loading } = useMutation<
+  unknown,
+  { email: string; password: string }
+>((vars) => transport.post('/api/auth/register', vars))
 
 async function submitRegister() {
   error.value = ''
-  loading.value = true
   try {
-    const csrf = readCsrf()
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-    if (csrf) headers['X-CSRF-Token'] = csrf
-    const res = await fetch('/api/auth/register', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers,
-      body: JSON.stringify({ email: email.value, password: password.value }),
-    })
-    const data = await res.json()
-    if (!res.ok) {
-      error.value = data.error || 'Registration failed'
-      return
-    }
-    window.location.href = '/dashboard'
-  } catch {
-    error.value = 'Network error creating account'
-  } finally {
-    loading.value = false
+    await register({ email: email.value, password: password.value })
+    await router.visit('/dashboard')
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : 'Registration failed'
   }
 }
 </script>
@@ -84,8 +75,8 @@ async function submitRegister() {
       <Alert v-else color="warning" title="Self-registration is disabled in this environment." />
 
       <div class="flex items-center justify-between border-t border-border pt-4 text-xs text-muted-foreground">
-        <a href="/" class="hover:text-foreground">Back home</a>
-        <a href="/login" class="font-medium text-primary hover:underline">Already have an account?</a>
+        <Link href="/" class="hover:text-foreground">Back home</Link>
+        <Link href="/login" class="font-medium text-primary hover:underline">Already have an account?</Link>
       </div>
     </Card>
   </main>

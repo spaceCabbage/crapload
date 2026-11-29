@@ -1,4 +1,4 @@
-"""Pure-stdlib cryptographic helpers for passwords, tokens, and signed values."""
+"""Cryptographic helpers for passwords, tokens, signed values, and AES-GCM encryption."""
 
 from __future__ import annotations
 
@@ -9,6 +9,11 @@ import hmac
 import secrets
 import time
 from collections.abc import Sequence
+
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 
 class SignatureError(ValueError):
@@ -149,6 +154,17 @@ def unsign_value(
         raise SignatureError("Corrupted signed payload") from exc
 
 
+def _derive_v2_key(secret: str, salt: str) -> bytes:
+    if not secret:
+        raise ValueError("Encryption secret must not be empty")
+    return HKDF(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=salt.encode("utf-8"),
+        info=b"crapload.aead.v2",
+    ).derive(secret.encode("utf-8"))
+
+
 def _derive_aead_keys(secret: str, salt: str) -> tuple[bytes, bytes]:
     if not secret:
         raise ValueError("Encryption secret must not be empty")
@@ -177,31 +193,50 @@ def _xor_bytes(data: bytes, keystream: bytes) -> bytes:
 
 
 def encrypt_value(plaintext: str, secret: str, *, salt: str = "field") -> str:
-    """Encrypt ``plaintext`` with pure-stdlib Encrypt-then-MAC (HMAC-SHA256)."""
+    """Encrypt ``plaintext`` with audited AES-256-GCM (``enc$v2$...``)."""
     if not isinstance(plaintext, str):
         raise TypeError("plaintext must be a str")
-    enc_key, mac_key = _derive_aead_keys(secret, salt)
-    nonce = secrets.token_bytes(16)
-    pt_bytes = plaintext.encode("utf-8")
-    ct_bytes = _xor_bytes(pt_bytes, _ctr_keystream(enc_key, nonce, len(pt_bytes)))
-    mac_input = b"enc$v1|" + salt.encode("utf-8") + b"|" + nonce + ct_bytes
-    tag = hmac.new(mac_key, mac_input, hashlib.sha256).digest()
-    return f"enc$v1${_b64url_encode(nonce)}${_b64url_encode(ct_bytes)}${_b64url_encode(tag)}"
+    key = _derive_v2_key(secret, salt)
+    nonce = secrets.token_bytes(12)
+    aad = b"enc$v2|" + salt.encode("utf-8")
+    ct_bytes = AESGCM(key).encrypt(nonce, plaintext.encode("utf-8"), aad)
+    return f"enc$v2${_b64url_encode(nonce)}${_b64url_encode(ct_bytes)}"
 
 
-def decrypt_value(
-    token: str,
-    secret: str,
-    *,
-    salt: str = "field",
-    fallback_secrets: Sequence[str] = (),
+def _decrypt_v2(
+    parts: list[str],
+    candidates: list[str],
+    salt: str,
 ) -> str:
-    """Verify and decrypt an ``enc$v1$...`` token created by ``encrypt_value``."""
-    if not isinstance(token, str):
-        raise SignatureError("Encrypted value must be a string")
-    parts = token.split("$")
-    if len(parts) != 5 or parts[0] != "enc" or parts[1] != "v1":
-        raise SignatureError("Malformed encrypted token")
+    try:
+        nonce = _b64url_decode(parts[2])
+        ct_bytes = _b64url_decode(parts[3])
+    except (ValueError, binascii.Error) as exc:
+        raise SignatureError("Malformed base64 in encrypted token") from exc
+    if len(nonce) != 12 or len(ct_bytes) < 16:
+        raise SignatureError("Invalid nonce or ciphertext length")
+
+    aad = b"enc$v2|" + salt.encode("utf-8")
+    for candidate in candidates:
+        if not candidate:
+            continue
+        key = _derive_v2_key(candidate, salt)
+        try:
+            pt_bytes = AESGCM(key).decrypt(nonce, ct_bytes, aad)
+        except InvalidTag:
+            continue
+        try:
+            return pt_bytes.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise SignatureError("Decrypted payload is not valid UTF-8") from exc
+    raise SignatureError("Invalid authentication tag or encryption key")
+
+
+def _decrypt_v1(
+    parts: list[str],
+    candidates: list[str],
+    salt: str,
+) -> str:
     try:
         nonce = _b64url_decode(parts[2])
         ct_bytes = _b64url_decode(parts[3])
@@ -211,7 +246,6 @@ def decrypt_value(
     if len(nonce) != 16 or len(provided_tag) != 32:
         raise SignatureError("Invalid nonce or MAC tag length")
 
-    candidates = [secret, *[s for s in fallback_secrets if s and s != secret]]
     mac_input = b"enc$v1|" + salt.encode("utf-8") + b"|" + nonce + ct_bytes
     for candidate in candidates:
         if not candidate:
@@ -224,5 +258,27 @@ def decrypt_value(
                 return pt_bytes.decode("utf-8")
             except UnicodeDecodeError as exc:
                 raise SignatureError("Decrypted payload is not valid UTF-8") from exc
-
     raise SignatureError("Invalid authentication tag or encryption key")
+
+
+def decrypt_value(
+    token: str,
+    secret: str,
+    *,
+    salt: str = "field",
+    fallback_secrets: Sequence[str] = (),
+) -> str:
+    """Verify and decrypt an ``enc$v2$...`` (or legacy ``enc$v1$...``) token."""
+    if not isinstance(token, str):
+        raise SignatureError("Encrypted value must be a string")
+    parts = token.split("$")
+    if len(parts) < 4 or parts[0] != "enc":
+        raise SignatureError("Malformed encrypted token")
+
+    candidates = [secret, *[s for s in fallback_secrets if s and s != secret]]
+    version = parts[1]
+    if version == "v2" and len(parts) == 4:
+        return _decrypt_v2(parts, candidates, salt)
+    if version == "v1" and len(parts) == 5:
+        return _decrypt_v1(parts, candidates, salt)
+    raise SignatureError("Malformed encrypted token")

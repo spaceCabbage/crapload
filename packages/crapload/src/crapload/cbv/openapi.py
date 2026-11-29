@@ -15,6 +15,7 @@ from typing import Any
 from crapload.cbv.permissions import AllowAny, IsReadOnly
 from crapload.cbv.schema import _MISSING, EmailStr, Schema, _get_schema_fields, _is_optional
 from crapload.cbv.views import ActionView, APIView, ListCreateView, ResourceView
+from crapload.di import compile_callable
 from crapload.http.router import _PARAM_RE
 
 _SKIP_DOCS_PATHS = frozenset({"/api/openapi.json", "/api/openapi.json/", "/api/docs", "/api/docs/"})
@@ -360,8 +361,16 @@ def generate_openapi_spec(
             if params:
                 op["parameters"] = params
 
-            # Request Body from input_schema
+            # Request Body from input_schema or DI-annotated Schema parameter
             input_schema = getattr(view_class, "input_schema", None) if view_class else None
+            if (
+                input_schema is None
+                and http_method in {"POST", "PUT", "PATCH"}
+                and target_fn is not None
+            ):
+                compiled = compile_callable(target_fn, skip_self=view_class is not None)
+                if compiled.body_schema is not None:
+                    input_schema = compiled.body_schema
             has_body = False
             if (
                 http_method in {"POST", "PUT", "PATCH"}

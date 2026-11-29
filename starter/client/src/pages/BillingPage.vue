@@ -1,6 +1,16 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { Alert, Badge, Breadcrumbs, Button, Card, EmptyState, useHead } from '@crapload/client'
+import {
+  Alert,
+  Badge,
+  Breadcrumbs,
+  Button,
+  Card,
+  EmptyState,
+  useHead,
+  useMutation,
+  useTransport,
+} from '@crapload/client'
 import { PhCreditCard, PhReceipt } from '@phosphor-icons/vue'
 
 defineProps<{
@@ -10,33 +20,23 @@ defineProps<{
 
 useHead({ title: 'Billing & Subscriptions' })
 
+const transport = useTransport()
 const error = ref('')
 
-function readCsrf(): string {
-  if (typeof document === 'undefined') return ''
-  for (const part of document.cookie.split(';')) {
-    const t = part.trim()
-    if (t.startsWith('csrftoken=')) return decodeURIComponent(t.slice(10))
-  }
-  return ''
-}
+const { mutateAsync: createPortalSession, isPending: portalBusy } = useMutation<{ url?: string }, void>(
+  () => transport.post('/api/billing/portal'),
+)
 
 async function openPortal() {
   error.value = ''
-  const csrf = readCsrf()
-  const headers: Record<string, string> = {}
-  if (csrf) headers['X-CSRF-Token'] = csrf
-  const res = await fetch('/api/billing/portal', {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers,
-  })
-  const data = await res.json()
-  if (!res.ok) {
-    error.value = data.error || 'Stripe portal unavailable'
-    return
+  try {
+    const data = await createPortalSession()
+    if (data.url && typeof window !== 'undefined') {
+      window.location.assign(data.url)
+    }
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : 'Stripe portal unavailable'
   }
-  if (data.url) window.location.href = data.url
 }
 </script>
 
@@ -64,7 +64,9 @@ async function openPortal() {
         <Badge :color="subscription?.status === 'active' ? 'success' : 'secondary'">
           Status: {{ subscription?.status || 'free' }}
         </Badge>
-        <Button size="sm" variant="outline" @click="openPortal">Customer Portal</Button>
+        <Button size="sm" variant="outline" :loading="portalBusy" @click="openPortal">
+          Customer Portal
+        </Button>
       </div>
     </div>
 

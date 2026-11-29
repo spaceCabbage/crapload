@@ -1,16 +1,21 @@
-"""Web Push subscriptions, pure-Python VAPID ES256 JWT generation, and push delivery."""
+"""Web Push subscriptions, VAPID ES256 JWT generation, and RFC 8291 aes128gcm encryption."""
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import json
+import secrets
+import struct
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
+
+import httpx
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from crapload.auth.passkeys import (
     b64url_decode,
@@ -21,6 +26,7 @@ from crapload.auth.passkeys import (
 from crapload.auth.sessions import _resolve_default_db_or_none
 from crapload.cbv import APIView, IsAuthenticated
 from crapload.config import Settings
+from crapload.http.client import get_shared_http_client
 from crapload.http.exceptions import BadRequestError, ServiceUnavailableError, ValidationFailedError
 from crapload.http.response import JSONResponse, Response
 from crapload.orm import BaseModel, Field, ForeignKey
@@ -71,23 +77,137 @@ def _parse_vapid_private_scalar(private_key: str) -> int:
     raise ValueError("VAPID private key must be a 32-byte base64url scalar or EC PEM")
 
 
-def _send_http_post(
+async def _send_http_post(
     url: str,
     *,
     body: bytes,
     headers: dict[str, str],
     timeout: float = 10.0,
+    client: httpx.AsyncClient | None = None,
 ) -> int:
-    req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    active_client = client or get_shared_http_client()
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return int(resp.status)
-    except urllib.error.HTTPError as exc:
-        return int(exc.code)
-    except (urllib.error.URLError, TimeoutError) as exc:
+        resp = await active_client.post(url, content=body, headers=headers, timeout=timeout)
+        return int(resp.status_code)
+    except httpx.HTTPError as exc:
         raise ServiceUnavailableError(
             "Web Push endpoint unreachable", code="push_delivery_failed"
         ) from exc
+
+
+def _decode_key_bytes(value: str | bytes) -> bytes:
+    if isinstance(value, bytes):
+        return value
+    return b64url_decode(value)
+
+
+def encrypt_webpush_payload(
+    payload: bytes | str,
+    *,
+    p256dh: str | bytes,
+    auth_secret: str | bytes,
+    record_size: int = 4096,
+) -> bytes:
+    """Encrypt a Web Push payload according to RFC 8291 (``aes128gcm``)."""
+    plaintext = payload.encode("utf-8") if isinstance(payload, str) else bytes(payload)
+    ua_public = _decode_key_bytes(p256dh)
+    auth_bytes = _decode_key_bytes(auth_secret)
+    if len(ua_public) != 65 or ua_public[0] != 0x04:
+        raise ValueError("Subscriber p256dh key must be a 65-byte uncompressed P-256 point")
+    if len(auth_bytes) < 12:
+        raise ValueError("Subscriber auth_secret must be at least 12 bytes")
+
+    ua_pub_key = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), ua_public)
+    as_priv_key = ec.generate_private_key(ec.SECP256R1())
+    as_public = as_priv_key.public_key().public_bytes(
+        serialization.Encoding.X962,
+        serialization.PublicFormat.UncompressedPoint,
+    )
+    ecdh_secret = as_priv_key.exchange(ec.ECDH(), ua_pub_key)
+
+    key_info = b"WebPush: info\x00" + ua_public + as_public
+    ikm = HKDF(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=auth_bytes,
+        info=key_info,
+    ).derive(ecdh_secret)
+
+    salt = secrets.token_bytes(16)
+    cek = HKDF(
+        algorithm=hashes.SHA256(),
+        length=16,
+        salt=salt,
+        info=b"Content-Encoding: aes128gcm\x00",
+    ).derive(ikm)
+    nonce = HKDF(
+        algorithm=hashes.SHA256(),
+        length=12,
+        salt=salt,
+        info=b"Content-Encoding: nonce\x00",
+    ).derive(ikm)
+
+    encrypted = AESGCM(cek).encrypt(nonce, plaintext + b"\x02", None)
+    header = salt + struct.pack("!IB", int(record_size), len(as_public)) + as_public
+    return header + encrypted
+
+
+def decrypt_webpush_payload(
+    ciphertext: bytes,
+    *,
+    ua_private_key: str | bytes | int,
+    auth_secret: str | bytes,
+) -> bytes:
+    """Decrypt an RFC 8291 ``aes128gcm`` Web Push payload (used by clients & tests)."""
+    if len(ciphertext) < 21:
+        raise ValueError("Truncated aes128gcm Web Push payload")
+    salt = ciphertext[:16]
+    _record_size, keyid_len = struct.unpack("!IB", ciphertext[16:21])
+    header_end = 21 + keyid_len
+    if header_end > len(ciphertext):
+        raise ValueError("Truncated aes128gcm keyid header")
+    as_public = ciphertext[21:header_end]
+    encrypted_record = ciphertext[header_end:]
+
+    if isinstance(ua_private_key, int):
+        scalar = ua_private_key
+    else:
+        scalar = int.from_bytes(_decode_key_bytes(ua_private_key), "big")
+    ua_priv_obj = ec.derive_private_key(scalar, ec.SECP256R1())
+    ua_public = ua_priv_obj.public_key().public_bytes(
+        serialization.Encoding.X962,
+        serialization.PublicFormat.UncompressedPoint,
+    )
+    as_pub_key = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), as_public)
+    ecdh_secret = ua_priv_obj.exchange(ec.ECDH(), as_pub_key)
+
+    auth_bytes = _decode_key_bytes(auth_secret)
+    key_info = b"WebPush: info\x00" + ua_public + as_public
+    ikm = HKDF(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=auth_bytes,
+        info=key_info,
+    ).derive(ecdh_secret)
+    cek = HKDF(
+        algorithm=hashes.SHA256(),
+        length=16,
+        salt=salt,
+        info=b"Content-Encoding: aes128gcm\x00",
+    ).derive(ikm)
+    nonce = HKDF(
+        algorithm=hashes.SHA256(),
+        length=12,
+        salt=salt,
+        info=b"Content-Encoding: nonce\x00",
+    ).derive(ikm)
+    padded = AESGCM(cek).decrypt(nonce, encrypted_record, None)
+    idx = len(padded) - 1
+    while idx >= 0 and padded[idx] == 0:
+        idx -= 1
+    if idx < 0 or padded[idx] != 2:
+        raise ValueError("Invalid RFC 8291 padding delimiter")
+    return padded[:idx]
 
 
 class WebPushService:
@@ -99,10 +219,12 @@ class WebPushService:
         public_key: str = "",
         private_key: str = "",
         subject: str = "",
+        http_client: httpx.AsyncClient | None = None,
     ) -> None:
         self.public_key = public_key.strip()
         self.private_key = private_key.strip()
         self.subject = subject.strip() or "mailto:noreply@localhost"
+        self._http_client = http_client
 
     @classmethod
     def from_settings(cls, settings: Settings) -> WebPushService:
@@ -161,30 +283,50 @@ class WebPushService:
         *,
         ttl: int = 86400,
         timeout: float = 10.0,
+        encrypt: bool = True,
     ) -> int:
-        """Deliver a Web Push HTTP POST request with VAPID headers."""
-        endpoint = (
-            subscription["endpoint"] if isinstance(subscription, Mapping) else subscription.endpoint
-        )
+        """Deliver an RFC 8291 encrypted Web Push HTTP POST request with VAPID headers."""
+        if isinstance(subscription, Mapping):
+            endpoint = subscription["endpoint"]
+            keys = subscription.get("keys") if isinstance(subscription.get("keys"), Mapping) else {}
+            p256dh = subscription.get("p256dh") or keys.get("p256dh") or ""
+            auth_secret = subscription.get("auth_secret") or keys.get("auth") or ""
+        else:
+            endpoint = subscription.endpoint
+            p256dh = subscription.p256dh
+            auth_secret = subscription.auth_secret
+
         if isinstance(payload, bytes):
-            body = payload
+            raw_body = payload
             content_type = "application/octet-stream"
         elif isinstance(payload, str):
-            body = payload.encode("utf-8")
+            raw_body = payload.encode("utf-8")
             content_type = "text/plain; charset=utf-8"
         else:
-            body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+            raw_body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
             content_type = "application/json"
 
         headers = self.build_vapid_headers(str(endpoint))
         headers["TTL"] = str(int(ttl))
-        headers["Content-Type"] = content_type
-        return await asyncio.to_thread(
-            _send_http_post,
+
+        if encrypt and raw_body:
+            if not p256dh or not auth_secret:
+                raise ValueError(
+                    "Encrypted Web Push delivery requires subscriber p256dh and auth_secret"
+                )
+            body = encrypt_webpush_payload(raw_body, p256dh=p256dh, auth_secret=auth_secret)
+            headers["Content-Encoding"] = "aes128gcm"
+            headers["Content-Type"] = "application/octet-stream"
+        else:
+            body = raw_body
+            headers["Content-Type"] = content_type
+
+        return await _send_http_post(
             str(endpoint),
             body=body,
             headers=headers,
             timeout=timeout,
+            client=self._http_client,
         )
 
 
@@ -270,5 +412,7 @@ __all__ = [
     "PushSubscribeView",
     "PushSubscription",
     "WebPushService",
+    "decrypt_webpush_payload",
+    "encrypt_webpush_payload",
     "generate_vapid_keypair",
 ]

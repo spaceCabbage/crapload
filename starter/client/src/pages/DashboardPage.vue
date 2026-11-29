@@ -7,9 +7,12 @@ import {
   Card,
   DataTable,
   EmptyState,
+  Link,
   StatCard,
   Textarea,
   useHead,
+  useMutation,
+  useTransport,
   type DataTableColumn,
 } from '@crapload/client'
 import { PhChartBar, PhFolderOpen, PhNotePencil, PhSparkle } from '@phosphor-icons/vue'
@@ -17,6 +20,7 @@ import { PhChartBar, PhFolderOpen, PhNotePencil, PhSparkle } from '@phosphor-ico
 const props = defineProps<{
   appName: string
   aiProvider: string
+  isAuthenticated?: boolean
   projects: Array<{ id: string; name: string; slug: string; status: string }>
   notes: Array<{ id: string; title: string; pinned: boolean }>
   analytics: { total_events: number; unique_visitors: number }
@@ -30,46 +34,26 @@ const columns: DataTableColumn[] = [
   { key: 'status', label: 'Status', sortable: true },
 ]
 
+const transport = useTransport()
 const aiPrompt = ref('')
 const aiReply = ref('')
 const aiProviderUsed = ref(props.aiProvider || 'gemini')
 const aiError = ref('')
-const aiBusy = ref(false)
 
-function readCsrf(): string {
-  if (typeof document === 'undefined') return ''
-  for (const part of document.cookie.split(';')) {
-    const t = part.trim()
-    if (t.startsWith('csrftoken=')) return decodeURIComponent(t.slice(10))
-  }
-  return ''
-}
+const { mutateAsync: requestAssist, isPending: aiBusy } = useMutation<
+  { content?: string; provider?: string },
+  { prompt: string }
+>((vars) => transport.post('/api/ai/assist', vars))
 
 async function runAssist() {
   if (!aiPrompt.value.trim()) return
-  aiBusy.value = true
   aiError.value = ''
   try {
-    const csrf = readCsrf()
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-    if (csrf) headers['X-CSRF-Token'] = csrf
-    const res = await fetch('/api/ai/assist', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers,
-      body: JSON.stringify({ prompt: aiPrompt.value }),
-    })
-    const data = await res.json()
-    if (!res.ok) {
-      aiError.value = data.error || 'AI assist request failed'
-      return
-    }
+    const data = await requestAssist({ prompt: aiPrompt.value })
     aiReply.value = data.content || ''
     aiProviderUsed.value = data.provider || props.aiProvider
-  } catch {
-    aiError.value = 'Network error reaching /api/ai/assist'
-  } finally {
-    aiBusy.value = false
+  } catch (err) {
+    aiError.value = err instanceof Error ? err.message : 'AI assist request failed'
   }
 }
 </script>
@@ -82,8 +66,8 @@ async function runAssist() {
         <h1 class="text-2xl font-bold tracking-tight">{{ appName }} Workspace</h1>
       </div>
       <div class="flex items-center gap-2 text-sm">
-        <a href="/billing" class="rounded-xl border border-border px-3 py-1.5 hover:bg-muted">Billing</a>
-        <a href="/account" class="rounded-xl border border-border px-3 py-1.5 hover:bg-muted">Account</a>
+        <Link href="/billing" class="rounded-xl border border-border px-3 py-1.5 hover:bg-muted">Billing</Link>
+        <Link href="/account" class="rounded-xl border border-border px-3 py-1.5 hover:bg-muted">Account</Link>
         <a href="/admin" class="rounded-xl border border-border px-3 py-1.5 hover:bg-muted">/admin</a>
       </div>
     </div>
@@ -114,10 +98,23 @@ async function runAssist() {
           <span>AI Service Assist (Default: {{ aiProviderUsed }})</span>
         </div>
       </div>
-      <Alert v-if="aiError" color="error" :title="aiError" />
-      <Textarea v-model="aiPrompt" placeholder="Ask the pluggable AI service layer..." />
-      <Button color="primary" size="sm" :loading="aiBusy" @click="runAssist">Run AI Assist</Button>
-      <pre v-if="aiReply" class="rounded-xl bg-muted p-4 text-xs whitespace-pre-wrap">{{ aiReply }}</pre>
+      <template v-if="isAuthenticated">
+        <Alert v-if="aiError" color="error" :title="aiError" />
+        <Textarea v-model="aiPrompt" placeholder="Ask the pluggable AI service layer..." />
+        <Button color="primary" size="sm" :loading="aiBusy" @click="runAssist">Run AI Assist</Button>
+        <pre v-if="aiReply" class="rounded-xl bg-muted p-4 text-xs whitespace-pre-wrap">{{ aiReply }}</pre>
+      </template>
+      <div v-else class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-muted/40 p-4">
+        <p class="text-sm text-muted-foreground">
+          Sign in to run authenticated, rate-limited AI service completions.
+        </p>
+        <Link
+          href="/login"
+          class="inline-flex rounded-xl bg-primary px-4 py-2 text-sm font-medium text-primary-foreground"
+        >
+          Sign in to use AI Assist
+        </Link>
+      </div>
     </Card>
   </main>
 </template>

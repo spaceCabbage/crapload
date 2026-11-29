@@ -1,78 +1,58 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { Alert, Button, Card, Input, useHead } from '@crapload/client'
+import { computed, ref } from 'vue'
+import {
+  Alert,
+  Button,
+  Card,
+  Input,
+  Link,
+  useHead,
+  useMutation,
+  useTransport,
+} from '@crapload/client'
 import { PhLockKey } from '@phosphor-icons/vue'
 
 const props = defineProps<{ appName: string }>()
 useHead({ title: `Reset Password — ${props.appName}` })
 
+const transport = useTransport()
 const email = ref('')
 const token = ref('')
 const newPassword = ref('')
 const status = ref('')
 const error = ref('')
-const busy = ref(false)
 
-function readCsrf(): string {
-  if (typeof document === 'undefined') return ''
-  for (const part of document.cookie.split(';')) {
-    const t = part.trim()
-    if (t.startsWith('csrftoken=')) return decodeURIComponent(t.slice(10))
-  }
-  return ''
-}
+const { mutateAsync: sendResetRequest, isPending: reqPending } = useMutation<
+  unknown,
+  { email: string }
+>((vars) => transport.post('/api/auth/password-reset/request', vars))
+
+const { mutateAsync: sendResetConfirm, isPending: confPending } = useMutation<
+  unknown,
+  { token: string; password: string }
+>((vars) => transport.post('/api/auth/password-reset/confirm', vars))
+
+const busy = computed(() => reqPending.value || confPending.value)
 
 async function requestReset() {
-  busy.value = true
   error.value = ''
   status.value = ''
   try {
-    const csrf = readCsrf()
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-    if (csrf) headers['X-CSRF-Token'] = csrf
-    const res = await fetch('/api/auth/password-reset/request', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers,
-      body: JSON.stringify({ email: email.value }),
-    })
-    if (res.ok) {
-      status.value = 'If that account exists, a reset email has been queued.'
-    } else {
-      const data = await res.json().catch(() => ({}))
-      error.value = data.error || 'Password reset endpoint returned an error.'
-    }
-  } catch {
-    error.value = 'Network error requesting password reset'
-  } finally {
-    busy.value = false
+    await sendResetRequest({ email: email.value })
+    status.value = 'If that account exists, a reset email has been queued.'
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : 'Password reset endpoint returned an error.'
   }
 }
 
 async function confirmReset() {
-  busy.value = true
   error.value = ''
   status.value = ''
   try {
-    const csrf = readCsrf()
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-    if (csrf) headers['X-CSRF-Token'] = csrf
-    const res = await fetch('/api/auth/password-reset/confirm', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers,
-      body: JSON.stringify({ token: token.value, password: newPassword.value }),
-    })
-    if (res.ok) {
-      status.value = 'Password updated! You can now sign in at /login.'
-    } else {
-      const data = await res.json().catch(() => ({}))
-      error.value = data.error || 'Invalid or expired reset token.'
-    }
-  } catch {
-    error.value = 'Network error confirming password reset'
-  } finally {
-    busy.value = false
+    await sendResetConfirm({ token: token.value, password: newPassword.value })
+    status.value = 'Password updated! You can now sign in at /login.'
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : 'Invalid or expired reset token.'
   }
 }
 </script>
@@ -105,7 +85,7 @@ async function confirmReset() {
       </div>
 
       <p class="text-center text-xs text-muted-foreground">
-        Remembered it? <a href="/login" class="text-primary underline">Back to Sign In</a>
+        Remembered it? <Link href="/login" class="text-primary underline">Back to Sign In</Link>
       </p>
     </Card>
   </main>

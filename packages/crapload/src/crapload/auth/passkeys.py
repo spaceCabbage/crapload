@@ -1,4 +1,4 @@
-"""Pure-Python CBOR decoder, COSE parser, P-256 ECDSA, and WebAuthn passkey support."""
+"""Pure-Python CBOR decoder, COSE parser, OpenSSL-backed P-256/RS256, and WebAuthn passkeys."""
 
 from __future__ import annotations
 
@@ -15,6 +15,10 @@ import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
+
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa, utils
 
 from crapload.auth.models import WebAuthnCredential
 from crapload.auth.sessions import SessionManager, _resolve_default_db_or_none, serialize_user
@@ -36,16 +40,8 @@ if TYPE_CHECKING:
     from crapload.http.request import Request
     from crapload.redis import RedisClient
 
-# NIST P-256 (secp256r1) curve constants
-_P256_P = 0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF
-_P256_A = 0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFC
-_P256_B = 0x5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B
-_P256_GX = 0x6B17D1F2E12C4247F8BCE6E563A440F277037D812DEB33A0F4A13945D898C296
-_P256_GY = 0x4FE342E2FE1A7F9B8EE7EB4A7C0F9E162BCE33576B315ECECBB6406837BF51F5
+# NIST P-256 (secp256r1) curve order for scalar bounds validation
 _P256_N = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
-
-# ASN.1 DigestInfo prefix for SHA-256 in RSA PKCS#1 v1.5
-_SHA256_DIGEST_INFO_PREFIX = bytes.fromhex("3031300d060960864801650304020105000420")
 
 _BREAK = object()
 
@@ -284,175 +280,64 @@ def parse_cose_key(cose_data: bytes | dict[Any, Any]) -> dict[str, Any]:
     raise PasskeyError(f"Unsupported COSE key type: {kty!r}")
 
 
-def _p256_is_on_curve(pt: tuple[int, int] | None) -> bool:
-    if pt is None:
-        return False
-    x, y = pt
-    if not (0 <= x < _P256_P and 0 <= y < _P256_P):
-        return False
-    return (y * y - (x * x * x + _P256_A * x + _P256_B)) % _P256_P == 0
-
-
-def _p256_add(p1: tuple[int, int] | None, p2: tuple[int, int] | None) -> tuple[int, int] | None:
-    if p1 is None:
-        return p2
-    if p2 is None:
-        return p1
-    x1, y1 = p1
-    x2, y2 = p2
-    if x1 == x2:
-        if (y1 + y2) % _P256_P == 0:
-            return None
-        lam = ((3 * x1 * x1 + _P256_A) * pow((2 * y1) % _P256_P, -1, _P256_P)) % _P256_P
-    else:
-        lam = ((y2 - y1) * pow((x2 - x1) % _P256_P, -1, _P256_P)) % _P256_P
-    x3 = (lam * lam - x1 - x2) % _P256_P
-    y3 = (lam * (x1 - x3) - y1) % _P256_P
-    return x3, y3
-
-
-def _p256_mul(k: int, pt: tuple[int, int] | None) -> tuple[int, int] | None:
-    k = k % _P256_N
-    if k == 0 or pt is None:
-        return None
-    result: tuple[int, int] | None = None
-    addend: tuple[int, int] | None = pt
-    while k > 0:
-        if k & 1:
-            result = _p256_add(result, addend)
-        addend = _p256_add(addend, addend)
-        k >>= 1
-    return result
-
-
 def p256_public_key_from_private(private_scalar: int) -> bytes:
     """Compute uncompressed 65-byte P-256 public point ``0x04 || x || y``."""
     if not (1 <= private_scalar < _P256_N):
         raise ValueError("Private scalar out of P-256 range")
-    pt = _p256_mul(private_scalar, (_P256_GX, _P256_GY))
-    assert pt is not None
-    return b"\x04" + pt[0].to_bytes(32, "big") + pt[1].to_bytes(32, "big")
+    key = ec.derive_private_key(private_scalar, ec.SECP256R1())
+    return key.public_key().public_bytes(
+        serialization.Encoding.X962,
+        serialization.PublicFormat.UncompressedPoint,
+    )
 
 
 def generate_p256_keypair() -> tuple[bytes, bytes]:
     """Generate a P-256 keypair returning ``(uncompressed_pub_65b, priv_32b)``."""
-    d = secrets.randbelow(_P256_N - 1) + 1
-    pub = p256_public_key_from_private(d)
-    return pub, d.to_bytes(32, "big")
-
-
-def _rfc6979_k(private_scalar: int, digest: bytes) -> int:
-    """Deterministic RFC 6979 nonce generation for P-256 / SHA-256."""
-    x_bytes = private_scalar.to_bytes(32, "big")
-    h1 = digest
-    v = b"\x01" * 32
-    k = b"\x00" * 32
-    k = hmac.new(k, v + b"\x00" + x_bytes + h1, hashlib.sha256).digest()
-    v = hmac.new(k, v, hashlib.sha256).digest()
-    k = hmac.new(k, v + b"\x01" + x_bytes + h1, hashlib.sha256).digest()
-    v = hmac.new(k, v, hashlib.sha256).digest()
-    while True:
-        v = hmac.new(k, v, hashlib.sha256).digest()
-        candidate = int.from_bytes(v, "big")
-        if 1 <= candidate < _P256_N:
-            return candidate
-        k = hmac.new(k, v + b"\x00", hashlib.sha256).digest()
-        v = hmac.new(k, v, hashlib.sha256).digest()
+    key = ec.generate_private_key(ec.SECP256R1())
+    pub = key.public_key().public_bytes(
+        serialization.Encoding.X962,
+        serialization.PublicFormat.UncompressedPoint,
+    )
+    priv = key.private_numbers().private_value.to_bytes(32, "big")
+    return pub, priv
 
 
 def sign_es256(message: bytes, private_scalar: int) -> bytes:
-    """Sign ``message`` with ECDSA P-256 / SHA-256, returning raw 64-byte ``r || s``."""
+    """Sign ``message`` with constant-time OpenSSL ECDSA P-256 / SHA-256 (raw 64B ``r || s``)."""
     if not (1 <= private_scalar < _P256_N):
         raise ValueError("Invalid P-256 private scalar")
-    digest = hashlib.sha256(message).digest()
-    z = int.from_bytes(digest, "big")
-    k = _rfc6979_k(private_scalar, digest)
-    while True:
-        pt = _p256_mul(k, (_P256_GX, _P256_GY))
-        if pt is not None:
-            r = pt[0] % _P256_N
-            if r != 0:
-                s = (pow(k, -1, _P256_N) * (z + r * private_scalar)) % _P256_N
-                if s != 0:
-                    return r.to_bytes(32, "big") + s.to_bytes(32, "big")
-        k = ((k + 1) % (_P256_N - 1)) + 1
-
-
-def _parse_ecdsa_signature(signature: bytes) -> tuple[int, int] | None:
-    if len(signature) == 64 and signature[0] != 0x30:
-        r = int.from_bytes(signature[:32], "big")
-        s = int.from_bytes(signature[32:], "big")
-        return r, s
-
-    if len(signature) < 8 or signature[0] != 0x30:
-        return None
-    total_len = signature[1]
-    idx = 2
-    if total_len & 0x80:
-        len_bytes = total_len & 0x7F
-        if len_bytes == 0 or idx + len_bytes > len(signature):
-            return None
-        total_len = int.from_bytes(signature[idx : idx + len_bytes], "big")
-        idx += len_bytes
-    if idx + total_len != len(signature):
-        return None
-
-    if idx >= len(signature) or signature[idx] != 0x02:
-        return None
-    r_len = signature[idx + 1]
-    idx += 2
-    if idx + r_len >= len(signature):
-        return None
-    r = int.from_bytes(signature[idx : idx + r_len], "big")
-    idx += r_len
-
-    if idx + 2 > len(signature) or signature[idx] != 0x02:
-        return None
-    s_len = signature[idx + 1]
-    idx += 2
-    if idx + s_len != len(signature):
-        return None
-    s = int.from_bytes(signature[idx : idx + s_len], "big")
-    return r, s
+    key = ec.derive_private_key(private_scalar, ec.SECP256R1())
+    der_sig = key.sign(message, ec.ECDSA(hashes.SHA256()))
+    r, s = utils.decode_dss_signature(der_sig)
+    return r.to_bytes(32, "big") + s.to_bytes(32, "big")
 
 
 def verify_es256(message: bytes, signature: bytes, x: int, y: int) -> bool:
     """Verify an ECDSA P-256 / SHA-256 signature (DER or raw 64-byte) against ``(x, y)``."""
-    parsed = _parse_ecdsa_signature(signature)
-    if parsed is None:
+    try:
+        if len(signature) == 64 and signature[0] != 0x30:
+            r = int.from_bytes(signature[:32], "big")
+            s = int.from_bytes(signature[32:], "big")
+            if not (1 <= r < _P256_N and 1 <= s < _P256_N):
+                return False
+            der_sig = utils.encode_dss_signature(r, s)
+        else:
+            der_sig = signature
+        pub = ec.EllipticCurvePublicNumbers(x, y, ec.SECP256R1()).public_key()
+        pub.verify(der_sig, message, ec.ECDSA(hashes.SHA256()))
+        return True
+    except (InvalidSignature, ValueError, TypeError):
         return False
-    r, s = parsed
-    if not (1 <= r < _P256_N and 1 <= s < _P256_N):
-        return False
-    pub = (x, y)
-    if not _p256_is_on_curve(pub):
-        return False
-    z = int.from_bytes(hashlib.sha256(message).digest(), "big")
-    w = pow(s, -1, _P256_N)
-    u1 = (z * w) % _P256_N
-    u2 = (r * w) % _P256_N
-    pt = _p256_add(_p256_mul(u1, (_P256_GX, _P256_GY)), _p256_mul(u2, pub))
-    if pt is None:
-        return False
-    return (pt[0] % _P256_N) == r
 
 
 def verify_rs256(message: bytes, signature: bytes, n: int, e: int) -> bool:
-    """Verify an RSASSA-PKCS1-v1_5 SHA-256 signature."""
-    k_len = (n.bit_length() + 7) // 8
-    if k_len < len(_SHA256_DIGEST_INFO_PREFIX) + 32 + 11 or len(signature) != k_len:
+    """Verify an RSASSA-PKCS1-v1_5 SHA-256 signature using OpenSSL."""
+    try:
+        pub = rsa.RSAPublicNumbers(e, n).public_key()
+        pub.verify(signature, message, padding.PKCS1v15(), hashes.SHA256())
+        return True
+    except (InvalidSignature, ValueError, TypeError):
         return False
-    s_int = int.from_bytes(signature, "big")
-    if s_int >= n:
-        return False
-    em = pow(s_int, e, n).to_bytes(k_len, "big")
-    digest = hashlib.sha256(message).digest()
-    t = _SHA256_DIGEST_INFO_PREFIX + digest
-    ps_len = k_len - len(t) - 3
-    if ps_len < 8:
-        return False
-    expected = b"\x00\x01" + (b"\xff" * ps_len) + b"\x00" + t
-    return hmac.compare_digest(em, expected)
 
 
 # ---------------------------------------------------------------------------

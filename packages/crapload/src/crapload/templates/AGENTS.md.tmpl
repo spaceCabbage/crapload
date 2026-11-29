@@ -16,7 +16,8 @@ Always prefer `make` / `crapload` over raw `docker compose` or ad-hoc scripts:
 - `make logs [s|c|r|d|w]` — Follow container logs (`s`=server, `c`=client/SSR, `r`=valkey, `d`=caddy, `w`=worker).
 - `make pull-bugs` — Export captured bug reports, screenshots, console/network traces & correlated server logs to `data/bugs_export/`.
 - MCP servers (`.agents/plugins/crapload-app/mcp_config.json`): BOTH `crapload mcp` (`crapload_logs` for redacted app+Docker logs, `crapload_manifest`, `crapload_doctor`, `crapload_routes`, `crapload_schema`) and headless `playwright` MCP (`npx -y @playwright/mcp@latest --ignore-https-errors`) are preconfigured.
-- `make migrations` / `make migrate` / `make rollback` — Django-style schema diff & transactional SQL migrations.
+- `make migrations` / `make migrate` / `make rollback` — Django-style DAG migrations (`OPERATIONS`, `showmigrations`, `sqlmigrate`, `squashmigrations`, `--check`, `--plan`, `--drift`).
+- `uv run crapload upgrade-client` — Refresh locally vendored `@crapload/client` or pin a GitHub Release tag (`--release v0.1.0`).
 - `make superuser` / `make seed` — Create admin user or run idempotent seeders.
 - `make test` / `make lint` — Run pytest + ruff + vue-tsc checks.
 - `make deploy ENV=staging|production` — Pre-deploy DB snapshot, migrate, `/health` gate, rollback on failure.
@@ -33,7 +34,7 @@ uv run crapload logs --tail 100 --json
 Dev-only browser tools (disabled in production): `/dev/showcase`, `/dev/mailbox`, `/dev/logs`, `/dev/queries`.
 
 ## 4. Building Features (Golden Paths & Architectural Guardrails)
-1. **Keep Views Thin (`services.py`)**: Put multi-step mutations, billing side effects, and business rules in `services.py` functions taking explicit `db` parameters — keep `views.py` focused on auth, schemas, and responses.
+1. **Keep Views Thin (`services.py`) + Auto-DI (`crapload.di`)**: Put multi-step mutations, billing side effects, and business rules in `services.py`. Route/CBV/`PageView`/`LiveView`/`@task` handlers automatically inject typed parameters (`Schema`, `User`, `Workspace`, `Settings`, `DatabasePool`, `RedisClient`, `AIService`, services, `Depends`/`Provide` with `yield` cleanup); use `TestClient.override(...)` / `app.di.override(...)` in tests.
 2. **Respect Slice Boundaries**: Vertical slices under `server/apps/<slice>/` may only cross-import another slice's public `services.py`, `schemas.py`, or `__init__.py` — never reach into another slice's private `views`, `routes`, `admin`, or `models` (`crapload doctor --json` enforces this).
 3. **Add/Update a Model**: Inherit from `crapload.orm.BaseModel` or `SoftDeleteModel` (auto ULID `id`, `created_at`, `updated_at`), then run `make migrations` and `make migrate`.
 4. **Expose Data (No Manual REST/Axios)**: Create a `ResourceView` or `ActionView` with explicit `permission_classes` (`IsAuthenticated`, `HasPermission(...)`, `HasGroup(...)`) and `throttle_classes`. Register routes explicitly and run `make generate` so `@backend` types update.

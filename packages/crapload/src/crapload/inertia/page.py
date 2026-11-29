@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from crapload.cbv.views import APIView
+from crapload.di import compile_callable, resolve_and_call
 from crapload.http.response import HTMLResponse, JSONResponse, Response, _json_default
 from crapload.inertia.ssr import BunSSRClient
 
@@ -166,8 +167,27 @@ class PageView(APIView):
         """Serve JSON page payload on ``X-Crapload-Nav: 1`` or full SSR HTML5 shell."""
         component_name = self.component or type(self).__name__
 
-        props_result = self.get_props(request, **kwargs)
-        props = await props_result if inspect.isawaitable(props_result) else props_result
+        app = getattr(request, "app", None)
+        di = getattr(app, "di", None)
+        props_fn = getattr(type(self), "get_props", self.get_props)
+        compiled_props = compile_callable(
+            props_fn,
+            skip_self=True,
+            owner_type=type(self),
+            known_types=getattr(di, "_known_types_by_name", None),
+        )
+        if compiled_props.uses_di:
+            props = await resolve_and_call(
+                self.get_props,
+                container=di,
+                request=request,
+                app=app,
+                extra_kwargs=kwargs,
+                bound_self=self,
+            )
+        else:
+            props_result = self.get_props(request, **kwargs)
+            props = await props_result if inspect.isawaitable(props_result) else props_result
 
         head_result = self.get_head(request, props)
         head_obj = await head_result if inspect.isawaitable(head_result) else head_result

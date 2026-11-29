@@ -35,6 +35,7 @@ class ChannelHub:
 
         self._redis: RedisClient | None = None
         self._redis_channels: set[str] = set()
+        self._redis_pubsub: Any = None
         self._redis_task: asyncio.Task[None] | None = None
         self._pg_tasks: list[asyncio.Task[None]] = []
         self._closed = False
@@ -70,7 +71,8 @@ class ChannelHub:
         """Subscribe ``conn`` to ``channel``."""
         if not channel:
             return
-        start_redis_sync = False
+        sync_channel: str | None = None
+        use_persistent = False
         async with self._lock:
             self._channels.setdefault(channel, set()).add(conn)
             self._conn_channels.setdefault(conn, set()).add(channel)
@@ -79,19 +81,29 @@ class ChannelHub:
                 self.metrics.inc_gauge("ws_active_connections", 1.0)
             if self._redis is not None and channel not in self._redis_channels:
                 self._redis_channels.add(channel)
-                start_redis_sync = True
+                sync_channel = channel
+                use_persistent = self._redis_pubsub is not None
 
-        if start_redis_sync:
-            self._restart_redis_listener()
+        if sync_channel is not None:
+            if use_persistent and self._redis_pubsub is not None:
+                with contextlib.suppress(Exception):
+                    await self._redis_pubsub.subscribe(sync_channel)
+                self._ensure_persistent_redis_loop()
+            else:
+                self._restart_redis_listener()
 
     async def unsubscribe(self, channel: str, conn: Any) -> None:
         """Unsubscribe ``conn`` from ``channel``."""
+        unsub_remote = False
         async with self._lock:
             subs = self._channels.get(channel)
             if subs is not None:
                 subs.discard(conn)
                 if not subs:
                     self._channels.pop(channel, None)
+                    if self._redis_pubsub is not None and channel in self._redis_channels:
+                        self._redis_channels.discard(channel)
+                        unsub_remote = True
             channels = self._conn_channels.get(conn)
             if channels is not None:
                 channels.discard(channel)
@@ -100,6 +112,9 @@ class ChannelHub:
                     if conn not in self._explicit_conns and conn in self._active_conns:
                         self._active_conns.discard(conn)
                         self.metrics.dec_gauge("ws_active_connections", 1.0)
+        if unsub_remote and self._redis_pubsub is not None:
+            with contextlib.suppress(Exception):
+                await self._redis_pubsub.unsubscribe(channel)
 
     async def unsubscribe_all(self, conn: Any) -> list[str]:
         """Unsubscribe ``conn`` from every channel and return the channel names."""
@@ -193,8 +208,38 @@ class ChannelHub:
 
         return delivered
 
+    def _ensure_persistent_redis_loop(self) -> None:
+        if self._closed or self._redis_pubsub is None:
+            return
+        if self._redis_task is not None and not self._redis_task.done():
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        self._redis_task = loop.create_task(self._run_persistent_redis_loop())
+
+    async def _run_persistent_redis_loop(self) -> None:
+        pubsub = self._redis_pubsub
+        if pubsub is None:
+            return
+        try:
+            if self._redis_channels:
+                await pubsub.subscribe(*sorted(self._redis_channels))
+            async for ch, raw_msg in pubsub.listen():
+                if self._closed:
+                    break
+                await self._handle_bridge_message(ch, raw_msg)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            _logger.warning("Persistent Redis pubsub loop ended: %s", exc)
+
     def _restart_redis_listener(self) -> None:
         if self._closed or self._redis is None or not self._redis_channels:
+            return
+        if self._redis_pubsub is not None:
+            self._ensure_persistent_redis_loop()
             return
         try:
             loop = asyncio.get_running_loop()
@@ -254,6 +299,9 @@ class ChannelHub:
     ) -> asyncio.Task[None] | None:
         """Bind a ``RedisClient`` for cross-worker pub/sub fan-out."""
         self._redis = redis
+        pubsub_factory = getattr(redis, "pubsub", None)
+        if callable(pubsub_factory):
+            self._redis_pubsub = pubsub_factory()
         if isinstance(channels, str):
             self._redis_channels.add(channels)
         else:
@@ -313,6 +361,10 @@ class ChannelHub:
     async def close(self) -> None:
         """Stop background Redis and Postgres listener tasks and clear state."""
         self._closed = True
+        if self._redis_pubsub is not None:
+            with contextlib.suppress(Exception):
+                await self._redis_pubsub.close()
+            self._redis_pubsub = None
         tasks: list[asyncio.Task[None]] = []
         if self._redis_task is not None and not self._redis_task.done():
             tasks.append(self._redis_task)

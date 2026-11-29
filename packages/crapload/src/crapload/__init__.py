@@ -32,6 +32,7 @@ from crapload.auth import (
 )
 from crapload.cbv import ActionView, APIView, ResourceView
 from crapload.config import Settings
+from crapload.di import Depends, DIContainer, Provide
 from crapload.http import CraploadApp, Router, include, path
 from crapload.i18n import RTL_LOCALES, I18nCatalog, I18nMiddleware, is_rtl, negotiate_locale
 from crapload.inertia import BunSSRClient, HeadMeta, PageView
@@ -84,6 +85,9 @@ __all__ = [
     "BunSSRClient",
     "ChannelHub",
     "CraploadApp",
+    "DIContainer",
+    "Depends",
+    "Provide",
     "EmailToken",
     "EmailVerifyView",
     "Field",
