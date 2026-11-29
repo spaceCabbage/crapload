@@ -1,5 +1,4 @@
 {
   "name": "crapload-app",
-  "author": "Crapload Framework",
-  "description": "Crapload app development skills and stdio MCP server (crapload_doctor, crapload_routes, crapload_schema, crapload_docs)."
+  "description": "Crapload stdio MCP server and headless Playwright browser verification for this application."
 }

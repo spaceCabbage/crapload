@@ -3,6 +3,20 @@
     "crapload": {
       "command": "uv",
       "args": ["run", "crapload", "mcp"]
+    },
+    "playwright": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@playwright/mcp@latest",
+        "--browser",
+        "chromium",
+        "--headless",
+        "--isolated",
+        "--ignore-https-errors",
+        "--viewport-size",
+        "1440x900"
+      ]
     }
   }
 }

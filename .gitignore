@@ -17,6 +17,8 @@ build/
 !.env.example
 data/logs/*
 !data/logs/.gitkeep
+starter/data/
+site/data/
 .crapload/cache/
 *.pem
 *.key

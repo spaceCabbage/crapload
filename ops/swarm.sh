@@ -214,10 +214,6 @@ cmd_init() {
     --label-add crapload.registry=true \
     "$node_id" >/dev/null
   log "Labeled node ${node_id:0:12} with data=true edge=true registry=true"
-
-  if ! docker network inspect "${STACK_NAME}_internal" >/dev/null 2>&1; then
-    docker network create --driver overlay --attachable --opt encrypted "${STACK_NAME}_internal" >/dev/null || true
-  fi
 }
 
 cmd_push() {
@@ -236,23 +232,67 @@ cmd_push() {
   fi
 
   docker compose build
-  # Bootstrap the registry service first if not yet running so first single-node push always works
+  ensure_registry_htpasswd
+
+  # Bootstrap stack-owned registry first if not yet running so first push lands in Swarm cleanly
   if ! docker service inspect "${STACK_NAME}_registry" >/dev/null 2>&1; then
     log "Bootstrapping in-Swarm private registry on ${REGISTRY_HOST}:${REGISTRY_PORT}..."
-    ensure_registry_htpasswd
-    docker network inspect "${STACK_NAME}_internal" >/dev/null 2>&1 || \
-      docker network create --driver overlay --attachable --opt encrypted "${STACK_NAME}_internal" >/dev/null || true
-    docker service create \
-      --name "${STACK_NAME}_registry" \
-      --constraint 'node.labels.crapload.registry == true' \
-      --publish "published=${REGISTRY_PORT},target=5000,mode=host" \
-      --network "${STACK_NAME}_internal" \
-      --mount "type=volume,source=${STACK_NAME}_registry_data,target=/var/lib/registry" \
-      registry:2 >/dev/null || true
-    sleep 2
+    local tmp_reg
+    tmp_reg="$(mktemp "${TMPDIR:-/tmp}/crapload-reg.XXXXXX.yml")"
+    cat > "$tmp_reg" <<EOF
+services:
+  registry:
+    image: registry:2
+    environment:
+      REGISTRY_STORAGE_DELETE_ENABLED: "true"
+      REGISTRY_AUTH: htpasswd
+      REGISTRY_AUTH_HTPASSWD_REALM: Crapload Swarm Registry
+      REGISTRY_AUTH_HTPASSWD_PATH: /auth/htpasswd
+    ports:
+      - target: 5000
+        published: ${REGISTRY_PORT}
+        protocol: tcp
+        mode: host
+    volumes:
+      - registry_data:/var/lib/registry
+      - ${APP_ROOT}/data/registry:/auth:ro
+    networks:
+      - internal
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.crapload.registry == true
+volumes:
+  registry_data:
+networks:
+  internal:
+    driver: overlay
+    attachable: true
+    driver_opts:
+      encrypted: "true"
+EOF
+    docker stack deploy -c "$tmp_reg" "$STACK_NAME" >/dev/null
+    rm -f "$tmp_reg"
   fi
+
+  local ready=false
+  local code
+  for _ in $(seq 1 25); do
+    code="$(curl -sS -o /dev/null -w '%{http_code}' "http://${REGISTRY_HOST}:${REGISTRY_PORT}/v2/" || echo 000)"
+    if [ "$code" = "200" ] || [ "$code" = "401" ]; then
+      ready=true
+      break
+    fi
+    sleep 1
+  done
+  if [ "$ready" != true ]; then
+    echo "ERROR: Private registry http://${REGISTRY_HOST}:${REGISTRY_PORT}/v2/ did not become ready." >&2
+    return 1
+  fi
+
   docker_login_registry
-  docker compose push || true
+  docker compose push
 }
 
 cmd_up() {
@@ -290,7 +330,7 @@ cmd_up() {
     return 0
   fi
 
-  docker stack deploy "${stack_args[@]}" --with-registry-auth "$STACK_NAME"
+  docker stack deploy "${stack_args[@]}" --with-registry-auth --resolve-image always "$STACK_NAME"
   log "Deployed Swarm stack '$STACK_NAME' (dev=$dev_mode)."
 }
 

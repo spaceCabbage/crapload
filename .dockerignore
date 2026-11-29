@@ -1,0 +1,12 @@
+.git/
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+**/node_modules/
+**/__pycache__/
+*.pyc
+*.pyo
+foolstack/
+starter/.env
+starter/data/

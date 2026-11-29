@@ -12,7 +12,9 @@ This project runs on **Crapload** (modern async Python 3.13+ backend + Vue 3 / T
 Always prefer `make` / `crapload` over raw `docker compose` or ad-hoc scripts:
 - `make setup` — Create `.env` with CSPRNG `SECRET_KEY`, sync deps, install client packages.
 - `make up` / `make up-ts` — Start stack locally (`127.0.0.1`) or over Tailnet (`tailscale0`).
-- `make down` / `make logs` — Stop containers or tail service logs.
+- `make logs [s|c|r|d|w]` — Follow container logs (`s`=server, `c`=client, `r`=valkey, `d`=caddy, `w`=worker).
+- `make pull-bugs` — Export captured bug reports, console/network errors, screenshots, and correlated server logs to `data/bugs_export/`.
+- `make status` / `make urls` — Inspect Compose container health, `/api/health`, and local/Tailscale URLs.
 - `make dev` — Run hot-reload server + Vite dev server.
 - `make makemigrations` / `make migrate` — Django-style schema diff & transactional SQL migrations.
 - `make superuser` / `make seed` — Create admin user or run idempotent seeders.
@@ -42,4 +44,5 @@ Dev-only browser tools (disabled in production): `/dev/showcase`, `/dev/mailbox`
 - Registration & password reset are toggled via `AUTH_ALLOW_REGISTRATION` / `AUTH_ALLOW_PASSWORD_RESET` in `.env`.
 - Never expose Postgres (`5432`) or Valkey (`6379`) on `0.0.0.0`.
 - Use `.agents/skills/` (`crapload-feature-slice`, `crapload-stripe-billing`, `crapload-liveview-ssr`, `crapload-ops-security`) and `.agents/plugins/crapload-app/` (`crapload mcp`).
+- Pre-approved safe commands: `.claude/settings.json` auto-approves safe routine commands (`make check`, `make test`, `make status`, `make logs`, `make pull-bugs`, `uv run pytest`, `uv run crapload ...`) and denies destructive ones (`rm -rf`, `sudo`, `make purge`, `git push --force`). For Antigravity CLI, copy/merge `.agents/permissions.example.json` into `~/.gemini/antigravity-cli/settings.json` or manage via `/permissions`.
 - Follow Conventional Commits (`feat(...)`, `fix(...)`, `docs(...)`, `ops(...)`, `test(...)`). Keep this `AGENTS.md` under 24,000 bytes.

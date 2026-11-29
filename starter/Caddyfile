@@ -1,19 +1,67 @@
 {
 	auto_https disable_redirects
+	default_sni {$LAN_HOST:localhost}
 }
 
-{$DOMAIN:localhost} {
-	encode zstd gzip
-
+(security_headers) {
 	header {
 		X-Content-Type-Options "nosniff"
 		X-Frame-Options "DENY"
 		Referrer-Policy "strict-origin-when-cross-origin"
 		-Server
 	}
+}
+
+(caddy_access_log) {
+	log {
+		output file /data/logs/caddy.log {
+			mode 0644
+			roll_size 25mb
+			roll_keep 5
+		}
+		format filter {
+			request>headers>Authorization delete
+			request>headers>Cookie delete
+			resp_headers>Set-Cookie delete
+		}
+	}
+}
+
+(site_routes) {
+	encode zstd gzip
+
+	handle /caddy-health {
+		respond "OK" 200
+	}
+
+	@vite_dev {
+		expression {env.ENVIRONMENT} == "development"
+		path /@vite/* /@fs/* /@id/* /src/* /node_modules/* /*.hot-update.*
+	}
+
+	handle @vite_dev {
+		reverse_proxy client:{$CLIENT_PORT:5173} {
+			header_up Host {host}
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
+	@vite_hmr {
+		expression {env.ENVIRONMENT} == "development"
+		header Connection *Upgrade*
+		header Upgrade websocket
+		not path /ws /ws/*
+	}
+
+	handle @vite_hmr {
+		reverse_proxy client:{$CLIENT_PORT:5173} {
+			header_up Host {host}
+			header_up X-Real-IP {remote_host}
+		}
+	}
 
 	@backend {
-		path /api/* /ws /ws/* /admin* /_crapload/* /dev/* /metrics /manifest.webmanifest /sw.js
+		path /api/* /ws /ws/* /admin* /_crapload/* /dev/* /metrics /manifest.webmanifest /sw.js /sitemap.xml /robots.txt
 	}
 
 	handle @backend {
@@ -24,8 +72,16 @@
 	}
 
 	handle /assets/* {
-		root * /srv/static
-		file_server
+		@dev_assets expression {env.ENVIRONMENT} == "development"
+		reverse_proxy @dev_assets client:{$CLIENT_PORT:5173} {
+			header_up Host {host}
+			header_up X-Real-IP {remote_host}
+		}
+		@prod_assets expression {env.ENVIRONMENT} != "development"
+		handle @prod_assets {
+			root * /srv/static
+			file_server
+		}
 	}
 
 	handle {
@@ -33,5 +89,33 @@
 			flush_interval -1
 			header_up X-Real-IP {remote_host}
 		}
+	}
+}
+
+{$DOMAIN:localhost}, http://127.0.0.1 {
+	import caddy_access_log
+	import security_headers
+	import site_routes
+}
+
+{$LAN_HOST:lan.invalid} {
+	tls internal
+	import caddy_access_log
+	import security_headers
+	import site_routes
+}
+
+http://:{$CADDY_TS_PORT:8080} {
+	import caddy_access_log
+	import security_headers
+
+	@edge host {$TS_SERVE_HOST:ts.invalid} {$TUNNEL_HOST:tunnel.invalid} {$DOMAIN:localhost} 127.0.0.1
+
+	handle @edge {
+		import site_routes
+	}
+
+	handle {
+		respond "Not found" 404
 	}
 }

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import pytest
-
 from crapload.config import Settings
 from crapload.db import DatabasePool
 from crapload.redis import RedisClient

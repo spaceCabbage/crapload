@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from starter.server.models import Note, Project
-
 from crapload.admin import ModelAdmin, admin_site
+
+from .models import Note, Project
 
 
 @admin_site.register(Project)

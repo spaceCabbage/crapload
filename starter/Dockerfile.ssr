@@ -1,10 +1,17 @@
 FROM oven/bun:1.2-alpine
 
-WORKDIR /app/client
-COPY client/package.json client/bun.lock* ./
+WORKDIR /workspace/packages/crapload-client
+COPY packages/crapload-client/package.json packages/crapload-client/bun.lock* ./
 RUN bun install
-COPY client ./
-RUN bun run build || true
+COPY packages/crapload-client ./
+RUN bun run build
+
+WORKDIR /workspace/starter/client
+COPY starter/VERSION ../VERSION
+COPY starter/client/package.json starter/client/bun.lock* ./
+RUN bun install
+COPY starter/client ./
+RUN chown -R 1000:1000 /workspace
 
 USER 1000:1000
 EXPOSE 4173

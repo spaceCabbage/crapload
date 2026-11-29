@@ -1,9 +1,10 @@
 import { createCraploadApp } from '@crapload/client'
+import App from './App.vue'
 import './style.css'
-import HomePage from './pages/HomePage.vue'
+
+const pages = import.meta.glob('./pages/**/*.vue')
 
 void createCraploadApp({
-  pages: {
-    HomePage,
-  },
+  rootComponent: App,
+  pages,
 })

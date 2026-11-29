@@ -72,7 +72,8 @@ services:
 
   swarm-agent:
     image: ${REGISTRY_HOST:-127.0.0.1}:${REGISTRY_PORT:-5000}/${PROJECT_NAME:-crapload-starter}-server:${IMAGE_TAG:-latest}
-    command: ["uv", "run", "crapload", "swarm-agent", "--host", "0.0.0.0", "--port", "9099"]
+    user: "0:0"
+    command: ["python", "-m", "crapload", "swarm-agent", "--host", "0.0.0.0", "--port", "9099"]
     environment:
       SWARM_AGENT_TOKEN: ${SWARM_AGENT_TOKEN:-}
     volumes:
@@ -107,10 +108,11 @@ services:
       SSR_URL: http://ssr:${SSR_PORT:-4173}/render
       SWARM_AGENT_URL: http://swarm-agent:9099
       SWARM_AGENT_TOKEN: ${SWARM_AGENT_TOKEN:-}
+      CRAPLOAD_AUTO_CONNECT: "1"
     command: >
-      sh -c 'exec uv run uvicorn server.app:app --host 0.0.0.0 --port ${SERVER_PORT:-8000} --workers ${UVICORN_WORKERS:-1} --proxy-headers'
+      sh -c 'exec python -m uvicorn server.app:app --host 0.0.0.0 --port ${SERVER_PORT:-8000} --workers ${UVICORN_WORKERS:-1} --proxy-headers'
     volumes:
-      - ./data:/app/data
+      - app_data:/app/data
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:${SERVER_PORT:-8000}/api/health', timeout=3)\""]
       interval: 15s
@@ -141,9 +143,9 @@ services:
     environment:
       POSTGRES_HOST: postgres
       REDIS_HOST: valkey
-    command: ["uv", "run", "crapload", "worker"]
+    command: ["python", "-m", "crapload", "worker"]
     volumes:
-      - ./data:/app/data
+      - app_data:/app/data
     networks:
       - internal
     deploy:
@@ -165,9 +167,9 @@ services:
     environment:
       POSTGRES_HOST: postgres
       REDIS_HOST: valkey
-    command: ["uv", "run", "crapload", "worker", "--cron"]
+    command: ["python", "-m", "crapload", "worker", "--cron"]
     volumes:
-      - ./data:/app/data
+      - app_data:/app/data
     networks:
       - internal
     deploy:
@@ -232,6 +234,7 @@ volumes:
   registry_data:
   postgres_data:
   valkey_data:
+  app_data:
   caddy_data:
   caddy_config:
 

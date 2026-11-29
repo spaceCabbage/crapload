@@ -350,9 +350,9 @@ _BRAND_SVG = (
 )
 
 _INSTALLER_COMMANDS = {
-    "uv": "uvx --from git+https://github.com/benploni/crapload.git crapload new my-app",
-    "curl": "curl -fsSL https://raw.githubusercontent.com/benploni/crapload/main/ops/install.sh | sh",
-    "docker": "git clone --depth 1 https://github.com/benploni/crapload.git && cd crapload/starter && make setup && make up",
+    "uv": "uvx --from git+https://github.com/spaceCabbage/crapload.git crapload new my-app",
+    "curl": "curl -fsSL https://raw.githubusercontent.com/spaceCabbage/crapload/main/ops/install.sh | sh",
+    "docker": "git clone --depth 1 https://github.com/spaceCabbage/crapload.git && cd crapload/starter && make setup && make up",
 }
 
 _SUPERPOWERS = [

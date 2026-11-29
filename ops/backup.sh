@@ -353,7 +353,14 @@ cmd_backup() {
 }
 
 cmd_verify() {
-  local ref="${1:?verify requires an archive path or s3:// URI}"
+  local ref="${1:-}"
+  if [ -z "$ref" ]; then
+    ref="$(ls -1t "$BACKUP_DIR"/*.enc 2>/dev/null | head -n 1 || true)"
+  fi
+  if [ -z "$ref" ]; then
+    echo "ERROR: verify requires an archive path, s3:// URI, or at least one *.enc file in $BACKUP_DIR." >&2
+    exit 1
+  fi
   local tmpdir
   tmpdir="$(mktemp -d)"
   trap 'rm -rf "$tmpdir"' EXIT

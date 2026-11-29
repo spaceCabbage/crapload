@@ -1,27 +1,22 @@
-# Layered onto docker-stack.yml by `make dev` for single-node live hot-reload in Swarm.
+# Layered onto docker-stack.yml by `make swarm-dev` for single-node hot-reload in Swarm.
+# Note: Postgres and Valkey remain strictly on the encrypted overlay network (never mode: host).
 services:
-  postgres:
-    ports:
-      - "${BIND_IP:-127.0.0.1}:${POSTGRES_HOST_PORT:-5432}:5432"
-
-  valkey:
-    ports:
-      - "${BIND_IP:-127.0.0.1}:${REDIS_HOST_PORT:-6379}:6379"
-
   server:
     environment:
       DEBUG: "true"
       UVICORN_WORKERS: "1"
     command: >
-      uv run uvicorn server.app:app
+      python -m uvicorn server.app:app
       --host 0.0.0.0
       --port ${SERVER_PORT:-8000}
       --reload
     ports:
-      - "${BIND_IP:-127.0.0.1}:${SERVER_PORT:-8000}:${SERVER_PORT:-8000}"
+      - target: ${SERVER_PORT:-8000}
+        published: ${SERVER_PORT:-8000}
+        protocol: tcp
+        mode: host
     volumes:
       - ./server:/app/server
-      - ./data:/app/data
     deploy:
       replicas: 1
       placement:
@@ -31,7 +26,6 @@ services:
   worker:
     volumes:
       - ./server:/app/server
-      - ./data:/app/data
     deploy:
       replicas: 1
       placement:
@@ -40,7 +34,7 @@ services:
 
   ssr:
     volumes:
-      - ./client:/app/client:ro
+      - ./client/src:/workspace/starter/client/src:ro
     deploy:
       replicas: 1
       placement:
@@ -48,22 +42,22 @@ services:
           - node.role == manager
 
   client:
-    image: oven/bun:1.2-alpine
+    image: ${REGISTRY_HOST:-127.0.0.1}:${REGISTRY_PORT:-5000}/${PROJECT_NAME:-crapload-starter}-ssr:${IMAGE_TAG:-latest}
     user: "1000:1000"
-    working_dir: /app/client
+    working_dir: /workspace/starter/client
     environment:
       CLIENT_HOST: 0.0.0.0
       CLIENT_PORT: ${CLIENT_PORT:-5173}
       SERVER_HOST: server
       SERVER_PORT: ${SERVER_PORT:-8000}
-    command: ["sh", "-c", "bun install && bun run dev --host 0.0.0.0 --port ${CLIENT_PORT:-5173}"]
+    command: ["bun", "run", "dev", "--host", "0.0.0.0", "--port", "${CLIENT_PORT:-5173}"]
     ports:
       - target: ${CLIENT_PORT:-5173}
         published: ${CLIENT_PORT:-5173}
         protocol: tcp
         mode: host
     volumes:
-      - ./client:/app/client
+      - ./client/src:/workspace/starter/client/src:ro
     networks:
       - internal
     deploy:

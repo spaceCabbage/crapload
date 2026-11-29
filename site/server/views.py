@@ -29,7 +29,7 @@ if ! command -v uv >/dev/null 2>&1; then
 fi
 
 echo "Installing crapload CLI directly from GitHub..."
-uv tool install --upgrade git+https://github.com/benploni/crapload.git
+uv tool install --upgrade git+https://github.com/spaceCabbage/crapload.git
 echo "Done! Run: crapload new my-app"
 """
 
@@ -65,10 +65,10 @@ def _build_home_markdown(docs: list[DocPage]) -> str:
 
 ```bash
 # Instant (no global install)
-uvx --from git+https://github.com/benploni/crapload.git crapload new my-app
+uvx --from git+https://github.com/spaceCabbage/crapload.git crapload new my-app
 
 # Or install CLI globally from GitHub
-curl -fsSL https://raw.githubusercontent.com/benploni/crapload/main/ops/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/spaceCabbage/crapload/main/ops/install.sh | sh
 ```
 
 ## Five Superpowers

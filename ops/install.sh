@@ -5,7 +5,7 @@ set -eu
 
 CRAPLOAD_VERSION="${CRAPLOAD_VERSION:-latest}"
 CRAPLOAD_INSTALL_DIR="${CRAPLOAD_INSTALL_DIR:-$HOME/.crapload}"
-CRAPLOAD_REPO="${CRAPLOAD_REPO:-https://github.com/benploni/crapload.git}"
+CRAPLOAD_REPO="${CRAPLOAD_REPO:-https://github.com/spaceCabbage/crapload.git}"
 FROM_GIT="${CRAPLOAD_FROM_GIT:-1}"
 DRY_RUN=0
 
@@ -18,7 +18,7 @@ Install the Crapload CLI directly from GitHub (default) or PyPI via uv / Python 
 Options:
   --version <ver>   Install a specific tag/branch/version (default: latest / main)
   --dir <path>      Install directory for fallback venv (default: ~/.crapload)
-  --repo <url>      Git repository URL (default: https://github.com/benploni/crapload.git)
+  --repo <url>      Git repository URL (default: https://github.com/spaceCabbage/crapload.git)
   --from-git        Install directly from git repository (default)
   --from-pypi       Install from PyPI package index instead of GitHub
   --dry-run         Print installation commands without executing

@@ -36,7 +36,55 @@ function toggleTheme() {
           </span>
         </div>
 
-        <div class="flex items-center gap-3">
+        <div class="flex flex-wrap items-center gap-2">
+          <a
+            href="/features"
+            class="rounded-lg border border-primary/40 bg-primary/10 px-3 py-1.5 text-sm font-medium text-primary hover:bg-primary/20"
+          >
+            Features
+          </a>
+          <a
+            href="/dashboard"
+            class="rounded-lg border border-border px-3 py-1.5 text-sm font-medium hover:bg-muted"
+          >
+            Dashboard
+          </a>
+          <a
+            href="/bugs"
+            class="rounded-lg border border-border px-3 py-1.5 text-sm font-medium hover:bg-muted"
+          >
+            Bugs
+          </a>
+          <a
+            href="/users"
+            class="rounded-lg border border-border px-3 py-1.5 text-sm font-medium hover:bg-muted"
+          >
+            Users
+          </a>
+          <a
+            href="/settings"
+            class="rounded-lg border border-border px-3 py-1.5 text-sm font-medium hover:bg-muted"
+          >
+            Settings
+          </a>
+          <a
+            href="/login"
+            class="rounded-lg border border-border px-3 py-1.5 text-sm font-medium hover:bg-muted"
+          >
+            Sign In
+          </a>
+          <a
+            href="/account"
+            class="rounded-lg border border-border px-3 py-1.5 text-sm font-medium hover:bg-muted"
+          >
+            Account
+          </a>
+          <a
+            href="/billing"
+            class="rounded-lg border border-border px-3 py-1.5 text-sm font-medium hover:bg-muted"
+          >
+            Billing
+          </a>
           <a
             href="/admin"
             class="rounded-lg border border-border px-3 py-1.5 text-sm font-medium hover:bg-muted"
