@@ -1,0 +1,28 @@
+{
+  "name": "crapload-site-client",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "vue-tsc --noEmit",
+    "format": "prettier --write src/",
+    "format:check": "prettier --check src/"
+  },
+  "dependencies": {
+    "@crapload/client": "file:../../packages/crapload-client",
+    "@phosphor-icons/vue": "2.2.1",
+    "@tailwindcss/vite": "4.3.5",
+    "tailwindcss": "4.3.5",
+    "vue": "3.5.46"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "6.0.11",
+    "prettier": "3.10.1",
+    "typescript": "6.0.3",
+    "vite": "8.4.0",
+    "vue-tsc": "3.3.14"
+  }
+}
