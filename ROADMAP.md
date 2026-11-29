@@ -7,7 +7,7 @@ Master issue and task tracker for building `crapload` across all 5 phases. Updat
 | Phase | Scope | Completed | Total | Status |
 |---|---|---|---|---|
 | Phase 0 | Repo Hygiene, Git Hooks, Licensing, Exact Pins, Dual `AGENTS.md` | 6 | 6 | Complete |
-| Phase 1 | Served-Ready Docs & Core Python Framework (`utils` -> `testing`) | 5 | 20 | In Progress |
+| Phase 1 | Served-Ready Docs & Core Python Framework (`utils` -> `testing`) | 10 | 20 | In Progress |
 | Phase 2 | Native WS Bridge, `@backend` Codegen, `@crapload/client`, Bun Vue SSR, `LiveView` | 0 | 8 | Planned |
 | Phase 3 | Auth Suite, Passkeys/OAuth2, Workspaces, 30+ Mobile UI Kit, PWA/Web Push | 0 | 10 | Planned |
 | Phase 4 | Per-App `/admin` Control Plane, `SKIP LOCKED` Jobs/Cron, Email, Media/S3, Audit | 0 | 9 | Planned |
@@ -33,11 +33,11 @@ Master issue and task tracker for building `crapload` across all 5 phases. Updat
 - [x] `#011` Author `docs/AI_AGENT_DX.md` (dual `AGENTS.md`, `/llms.txt`, `Accept: text/markdown`, `--json` CLI introspection)
 
 ### Slice A: Foundation (`utils`, `config`, `logging`, `signals`, `modules`)
-- [ ] `#012` Implement `crapload.version` & `crapload.utils.ulid` (monotonic 26-char Crockford Base32 ULIDs)
-- [ ] `#013` Implement `crapload.utils.crypto` (`hashlib.scrypt` password hashing, CSPRNG tokens, HMAC timestamped signing)
-- [ ] `#014` Implement `crapload.config` (pure-stdlib `.env` / `.env.<env>` parser, typed `Settings`, strict staging/prod validation)
-- [ ] `#015` Implement `crapload.logging` (`request_id_var`, colored dev console, JSONL structured logs, gzip rotation, `tail_logs`)
-- [ ] `#016` Implement `crapload.signals` & `crapload.modules` (sync/async `Signal[T]`, built-in lifecycle/auth signals, `ModuleRegistry`)
+- [x] `#012` Implement `crapload.version` & `crapload.utils.ulid` (monotonic 26-char Crockford Base32 ULIDs)
+- [x] `#013` Implement `crapload.utils.crypto` (`hashlib.scrypt` password hashing, CSPRNG tokens, HMAC timestamped signing)
+- [x] `#014` Implement `crapload.config` (pure-stdlib `.env` / `.env.<env>` parser, typed `Settings`, strict staging/prod validation)
+- [x] `#015` Implement `crapload.logging` (`request_id_var`, colored dev console, JSONL structured logs, gzip rotation, `tail_logs`)
+- [x] `#016` Implement `crapload.signals` & `crapload.modules` (sync/async `Signal[T]`, built-in lifecycle/auth signals, `ModuleRegistry`)
 
 ### Slice B: Data Layer (`db`, `redis`, `orm`, `migrate`)
 - [ ] `#017` Implement `crapload.db` (`DatabasePool` asyncio pool over `psycopg.AsyncConnection`, savepoints, `LISTEN/NOTIFY`, DDL dialect)
