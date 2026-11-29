@@ -7,11 +7,11 @@ Master issue and task tracker for building `crapload` across all 5 phases. Updat
 | Phase | Scope | Completed | Total | Status |
 |---|---|---|---|---|
 | Phase 0 | Repo Hygiene, Git Hooks, Licensing, Exact Pins, Dual `AGENTS.md` | 6 | 6 | Complete |
-| Phase 1 | Served-Ready Docs & Core Python Framework (`utils` -> `testing`) | 14 | 20 | In Progress |
-| Phase 2 | Native WS Bridge, `@backend` Codegen, `@crapload/client`, Bun Vue SSR, `LiveView` | 0 | 8 | Planned |
-| Phase 3 | Auth Suite, Passkeys/OAuth2, Workspaces, 30+ Mobile UI Kit, PWA/Web Push | 0 | 10 | Planned |
-| Phase 4 | Per-App `/admin` Control Plane, `SKIP LOCKED` Jobs/Cron, Email, Media/S3, Audit | 0 | 9 | Planned |
-| Phase 5 | `ops/` Hardening & Backups, CLI/Docker Orchestration, `starter/`, `site/` App & E2E | 0 | 12 | Planned |
+| Phase 1 | Served-Ready Docs & Core Python Framework (`utils` -> `testing` + OpenAPI/Metrics/ORM Mixins) | 22 | 22 | Complete |
+| Phase 2 | Native WS Bridge, Presence, `@backend` Codegen, `@crapload/client`, Offline Sync, Bun SSR, `LiveView` | 0 | 10 | Planned |
+| Phase 3 | Auth Suite, Passkeys/OAuth2, Workspaces, i18n/RTL, 32+ Mobile UI Kit, PWA/Web Push | 0 | 12 | Planned |
+| Phase 4 | Per-App `/admin` Control Plane, Jobs, Email, Media/S3, Webhooks, Stripe Billing, AI/LLM, Error Inbox | 0 | 13 | Planned |
+| Phase 5 | `ops/` Hardening & Backups, CLI/Scaffold/Docker, `starter/` + CI, `site/` App & E2E | 0 | 11 | Planned |
 
 ---
 
@@ -45,55 +45,66 @@ Master issue and task tracker for building `crapload` across all 5 phases. Updat
 - [x] `#019` Implement `crapload.orm` (`BaseModel`, typed `Field`/`ForeignKey`/`ManyToMany`/`JSONField`/`SearchVectorField`, immutable `QuerySet[T]`, `Q`, FTS `search`, `paginate`)
 - [x] `#020` Implement `crapload.migrate` (Schema AST, snapshot differ, reversible `UP_SQL`/`DOWN_SQL`, `makemigrations`/`migrate`/`rollback`)
 
-### Slice C: Web, CBVs, RBAC & Testing (`http`, `cbv`, `rbac`, `testing`)
-- [ ] `#021` Implement `crapload.http` (`Request`, `Response` hierarchy, `HTTPException`, explicit `Router`, security/CSRF/logging/hosts middleware, `CraploadApp`, `/api/ping`, `/api/health`)
-- [ ] `#022` Implement `crapload.cbv` (dataclass `Schema`, composable `Permission`s, `ScopedRateThrottle`, `APIView`, `ResourceView`, `ActionView`)
-- [ ] `#023` Implement `crapload.rbac.models` (`User`, `Group`, `Permission`, `UserGroup`, `GroupPermission`, `UserPermission`)
-- [ ] `#024` Implement `crapload.testing.TestClient` and `crapload.cli` stub entry point
-- [ ] `#025` Build Phase 1 unit & ASGI integration test suite (`tests/test_*.py`) and pass `make check`
-- [ ] `#026` Verify Phase 1 lint, tests, and clean Conventional Commits history
+### Slice C: Web, CBVs, RBAC, Interop & Testing (`http`, `cbv`, `rbac`, `testing`)
+- [x] `#021` Implement `crapload.http` (`Request`, `Response` hierarchy, `HTTPException`, explicit `Router`, security/CSRF/logging/hosts middleware, `CraploadApp`, `/api/ping`, `/api/health`)
+- [x] `#022` Implement `crapload.cbv` (dataclass `Schema`, composable `Permission`s, `ScopedRateThrottle`, `APIView`, `ResourceView`, `ActionView`)
+- [x] `#023` Implement `crapload.rbac.models` (`User`, `Group`, `Permission`, `UserGroup`, `GroupPermission`, `UserPermission`)
+- [x] `#024` Implement `crapload.testing.TestClient` and `crapload.cli` stub entry point
+- [x] `#025` Add `SoftDeleteModel`, `VersionedModel`, and `pgvector` `VectorField` (HNSW + `.nearest()`) to ORM & migrations
+- [x] `#026` Add `IdempotencyMiddleware`, Prometheus `/metrics`, OpenAPI 3.1 (`/api/openapi.json` + `/api/docs`), and streaming CSV/JSONL export/import mixin
+- [x] `#027` Build Phase 1 unit & ASGI integration test suite (`tests/test_*.py`) and pass `make check`
+- [x] `#028` Verify Phase 1 lint, tests, and clean Conventional Commits history
 
-## Phase 2 — Native Bridge, Bun Vue SSR & LiveView
-- [ ] `#027` Implement `crapload.ws` pure-ASGI RFC 6455 transport (`wsproto`) with multiplexed channels & auth binding
-- [ ] `#028` Implement `crapload.wire` RPC dispatcher & TypeScript `@backend` client/type codegen from CBVs
-- [ ] `#029` Implement `crapload.inertia` (`PageView`, SSR HTML shell, `<head>` SEO injection, View Transitions payloads)
-- [ ] `#030` Implement Bun Vue 3 SSR bridge (`vue/server-renderer` worker + fallback hydration)
-- [ ] `#031` Implement `crapload.live` Elixir-style `LiveView` goroutine-like asyncio actors (HTML diff + LiveVue props)
-- [ ] `#032` Build zero-dep `@crapload/client` (`useQuery`, `useMutation`, `useInfiniteQuery`, `useSubscription`, `<LiveView>`, `<Link>`, `useHead`, `useAuth`, `useFlag`)
-- [ ] `#033` Wire Valkey/Postgres `LISTEN/NOTIFY` live cache invalidation across WebSocket subscriptions
-- [ ] `#034` Add Phase 2 WebSocket, SSR, `@crapload/client`, and LiveView test suite
+## Phase 2 — Native Bridge, Presence, Bun Vue SSR & LiveView
+- [ ] `#029` Implement `crapload.ws` pure-ASGI RFC 6455 transport (`wsproto`) with multiplexed channels & auth binding
+- [ ] `#030` Implement `PresenceTracker` over `ChannelHub` + Valkey/Redis for live "who's online/viewing/typing"
+- [ ] `#031` Implement `crapload.wire` RPC dispatcher & TypeScript `@backend` client/type codegen from CBVs
+- [ ] `#032` Implement `crapload.inertia` (`PageView`, SSR HTML shell, `<head>` SEO injection, View Transitions payloads)
+- [ ] `#033` Implement Bun Vue 3 SSR bridge (`vue/server-renderer` worker + fallback hydration)
+- [ ] `#034` Implement `crapload.live` Elixir-style `LiveView` asyncio actors (HTML diff + LiveVue props + token streaming)
+- [ ] `#035` Build zero-dep `@crapload/client` (`useQuery`, `useMutation`, `useInfiniteQuery`, `useSubscription`, `<LiveView>`, `<Link>`, `useHead`, `useAuth`, `useFlag`, `useEntitlements`, `usePresence`)
+- [ ] `#036` Build Offline-First IndexedDB mutation queue + `Idempotency-Key` auto-replay + `useNetwork()`, `useHaptics()`, `useShare()`, `useWakeLock()`, `useKeyboardInset()`, `useI18n()`
+- [ ] `#037` Wire Valkey/Postgres `LISTEN/NOTIFY` live cache invalidation across WebSocket subscriptions
+- [ ] `#038` Add Phase 2 WebSocket, Presence, SSR, `@crapload/client`, and LiveView test suite
 
-## Phase 3 — Auth Suite, Security, Workspaces & Mobile UI Kit
-- [ ] `#035` Implement Valkey-cached Postgres cookie sessions (`HttpOnly`/`Secure`/`SameSite`) + Personal API Tokens (Bearer)
-- [ ] `#036` Implement config-toggled Auth flows (Login, Profile, Sessions/Devices, Register, Password Reset, Email Verification, Magic Links)
-- [ ] `#037` Implement pure-Python WebAuthn/Passkeys & OAuth2 (Google/GitHub) providers
-- [ ] `#038` Implement toggleable Multi-Tenant Workspaces/Organizations module (org switcher, invites, tenant queryset scoping)
-- [ ] `#039` Build Tailwind v4 OKLCH 1-file `@theme` tokens, zero-flash `useTheme`, and 7x4x3 `useVariants`
-- [ ] `#040` Build all 20 Foolstack parity UI components in Vue 3 + TypeScript (`Button`, `Input`, `Modal`, `Select`, etc.)
-- [ ] `#041` Build 10+ Mobile Edge-to-Edge primitives (`AppShell`, `BottomTabBar`, `TopAppBar`, `BottomSheet`, `PullToRefresh`, `SwipeActions`, `Toast`, `Skeleton`, `CommandPalette`, `InstallPrompt`)
-- [ ] `#042` Build dev-only `/dev/showcase` interactive gallery & floating DevTools dock
-- [ ] `#043` Implement native PWA generator (manifest, Service Worker SWR caching, pure-Python VAPID Web Push)
-- [ ] `#044` Add Phase 3 Auth, Passkeys, Workspaces, and UI component tests
+## Phase 3 — Auth Suite, Security, Workspaces, i18n/RTL & Mobile UI Kit
+- [ ] `#039` Implement Valkey-cached Postgres cookie sessions (`HttpOnly`/`Secure`/`SameSite`) + Personal API Tokens (Bearer)
+- [ ] `#040` Implement config-toggled Auth flows (Login, Profile, Sessions/Devices, Register, Password Reset, Email Verification, Magic Links)
+- [ ] `#041` Implement pure-Python WebAuthn/Passkeys & OAuth2 (Google/GitHub) providers
+- [ ] `#042` Implement toggleable Multi-Tenant Workspaces/Organizations module (org switcher, invites, tenant queryset scoping)
+- [ ] `#043` Implement `crapload.i18n` server-side locale catalogs, `Accept-Language` negotiation, and RTL support
+- [ ] `#044` Build Tailwind v4 OKLCH 1-file `@theme` tokens, zero-flash `useTheme`, `--keyboard-height` / safe-area utilities, and 7x4x3 `useVariants`
+- [ ] `#045` Build all 20 Foolstack parity UI components in Vue 3 + TypeScript (`Button`, `Input`, `Modal`, `Select`, etc.) with logical RTL classes
+- [ ] `#046` Build 12+ Mobile & Collab primitives (`AppShell`, `BottomTabBar`, `TopAppBar`, `BottomSheet`, `PullToRefresh`, `SwipeActions`, `Toast`, `Skeleton`, `CommandPalette`, `InstallPrompt`, `PresenceAvatars`, `OfflineBanner`)
+- [ ] `#047` Build dev-only `/dev/showcase` interactive gallery & floating DevTools dock
+- [ ] `#048` Implement native PWA generator (manifest, Service Worker SWR caching, pure-Python VAPID Web Push)
+- [ ] `#049` Add Phase 3 Auth, Passkeys, Workspaces, i18n, and UI component tests
+- [ ] `#050` Verify Phase 3 Python checks + `bun run typecheck` + `bun run build`
 
-## Phase 4 — Batteries & Per-App `/admin` Control Plane
-- [ ] `#045` Implement Postgres `SKIP LOCKED` persistent job queue, retries, dead-letter table, and cron scheduler
-- [ ] `#046` Implement Email engine (dev console + `/dev/mailbox` live preview UI + Prod Resend API & SMTP)
-- [ ] `#047` Implement Media & File Storage (local `/data/mediafiles` + pure-Python S3 SigV4 client + MIME checks)
-- [ ] `#048` Implement Feature Flags & Dynamic Runtime Settings (Valkey-cached, zero-redeploy)
-- [ ] `#049` Implement In-App Realtime Notification Center (DB + WS toast/badge push + mobile drawer)
-- [ ] `#050` Implement Security & Model Audit Log wired to auth/model signals
-- [ ] `#051` Build LiveView `/admin` Model CRUD (`@admin.register`, `list_display`, `search_fields`, `list_filter`, bulk actions, CSV/JSON export)
-- [ ] `#052` Build `/admin` Users/Sessions/RBAC/Impersonation, Live Ops/Metrics, Jobs/Cron, Flags, Mail, and Audit consoles (with `ADMIN_ALLOWED_IPS` guard)
-- [ ] `#053` Add Phase 4 batteries and `/admin` integration tests
+## Phase 4 — Batteries, Billing, AI/LLM & Per-App `/admin` Control Plane
+- [ ] `#051` Implement Postgres `SKIP LOCKED` persistent job queue, retries, dead-letter table, and cron scheduler
+- [ ] `#052` Implement Email engine (dev console + `/dev/mailbox` live preview UI + Prod Resend API & SMTP)
+- [ ] `#053` Implement Media & File Storage (local `/data/mediafiles` + pure-Python S3 SigV4 client + MIME checks)
+- [ ] `#054` Implement Feature Flags & Dynamic Runtime Settings (Valkey-cached, zero-redeploy)
+- [ ] `#055` Implement In-App Realtime Notification Center (DB + WS toast/badge push + mobile drawer)
+- [ ] `#056` Implement Security & Model Audit Log wired to auth/model signals
+- [ ] `#057` Implement Self-Hosted Error Inbox (`ErrorGroup`/`ErrorEvent` fingerprinting, server + browser error capture) & Outbound Alerting Hooks (Slack/Discord/Telegram/webhook)
+- [ ] `#058` Implement Inbound Webhooks (HMAC verification + Postgres dedupe + job dispatch) & Outbound Webhooks (HMAC signing, retries, delivery log)
+- [ ] `#059` Implement Comprehensive Pure-Stdlib Stripe Billing (`Plan`, `Subscription`, `Order`/`Invoice`, `CreditTransaction`, `UsageEvent`, `Entitlement`, seat sync, metered usage, Customer Portal, `HasEntitlement`/`WithinQuota`, verified webhook handler)
+- [ ] `#060` Implement Provider-Agnostic Streaming LLM Client (`crapload.ai`: OpenAI/Anthropic/Gemini/Ollama, structured JSON, WS/LiveView token streaming, `AIUsageRecord` ledger, `WithinAIBudget`)
+- [ ] `#061` Build LiveView `/admin` Model CRUD (`@admin.register`, `list_display`, `search_fields`, `list_filter`, bulk actions, CSV/JSON export, `SoftDeleteModel` Trash Bin)
+- [ ] `#062` Build `/admin` Users/Sessions/RBAC/Impersonation, Live Ops/Metrics, Jobs/Cron, Flags, Mail, Audit, Error Inbox, Webhooks, Billing, and AI consoles (with `ADMIN_ALLOWED_IPS` guard)
+- [ ] `#063` Add Phase 4 batteries, billing, AI, and `/admin` integration tests
 
-## Phase 5 — Ops Hardening, CLI, `starter/`, `site/` App & E2E
-- [ ] `#054` Implement `ops/provision.sh` (Debian 13 / Ubuntu 24.04 hardening: non-root user, SSH/Tailscale-only, UFW + `DOCKER-USER`, fail2ban, unattended-upgrades, sysctl, swap, Docker daemon hardening)
-- [ ] `#055` Implement `make deploy` (`development`/`staging`/`production`, Docker Compose / Swarm / systemd via `.env`, pre-deploy DB snapshot, `/health` gate, rollback)
-- [ ] `#056` Implement encrypted S3/R2 backups (`make backup`, `make restore`, `make backup-verify`, retention pruning, systemd timer)
-- [ ] `#057` Expand `crapload` CLI (`new`, `startapp`, `dev`, `up`/`down`/`logs`/`status`, `migrations`/`migrate`/`rollback`, `superuser`, `seed`, `shell`, `generate`, `routes --json`, `schema --json`, `doctor --json`, `logs --json`)
-- [ ] `#058` Implement Seeders, Factories & ephemeral rollback DB test fixtures (`make seed`)
-- [ ] `#059` Build complete `starter/` app template (Docker Compose + Valkey + Postgres + Caddy + upgraded `Makefile` + `AGENTS.md.tmpl`)
-- [ ] `#060` Build official `site/` showcase, docs & installer app in-repo (Home page, copyable `curl ... | sh` install script, live served `/docs`, `/llms.txt`, `/llms-full.txt`, `Accept: text/markdown`, SEO/OG/JSON-LD/sitemap, live demos)
-- [ ] `#061` Scaffold a fresh project with `crapload new` and verify `make check` & `make test`
-- [ ] `#062` Run Playwright headless verification across `site/`, `/admin`, `/dev/showcase`, `/dev/mailbox`, auth, LiveView, and mobile viewports (0 console/network errors)
-- [ ] `#063` Final audit of `ROADMAP.md`, `LICENSE`, `THIRD_PARTY_LICENSES.md`, `AGENTS.md` sizes, and clean git status
+## Phase 5 — Ops Hardening, CLI, Scaffolder, `starter/`, `site/` App & E2E
+- [ ] `#064` Implement `ops/provision.sh` (Debian 13 / Ubuntu 24.04 hardening: non-root user, SSH/Tailscale-only, UFW + `DOCKER-USER`, fail2ban, unattended-upgrades, sysctl, swap, Docker daemon hardening)
+- [ ] `#065` Implement `make deploy` (`development`/`staging`/`production`, Docker Compose / Swarm / systemd via `.env`, pre-deploy DB snapshot, `/health` gate, rollback)
+- [ ] `#066` Implement encrypted S3/R2 backups (`make backup`, `make restore`, `make backup-verify`, retention pruning, systemd timer)
+- [ ] `#067` Expand `crapload` CLI (`new`, `startapp`, `scaffold <resource>`, `dev`, `up`/`down`/`logs`/`status`, `migrations`/`migrate`/`rollback`, `superuser`, `seed`, `shell`, `generate`, `routes --json`, `schema --json`, `doctor --json`, `logs --json`)
+- [ ] `#068` Implement Seeders, Factories & ephemeral rollback DB test fixtures (`make seed`)
+- [ ] `#069` Build complete `starter/` app template (Docker Compose + Valkey + Postgres + Caddy + `.github/workflows/{ci,deploy}.yml` + upgraded `Makefile` + `AGENTS.md.tmpl`)
+- [ ] `#070` Build official `site/` showcase, docs & installer app in-repo (Home page, copyable `curl ... | sh` install script, live served `/docs`, `/llms.txt`, `/llms-full.txt`, `Accept: text/markdown`, SEO/OG/JSON-LD/sitemap, live demos)
+- [ ] `#071` Update `docs/` (`ARCHITECTURE.md`, `MODULES.md`) to reflect all final shipped modules
+- [ ] `#072` Scaffold a fresh project with `crapload new` + `crapload scaffold` and verify `make check` & `make test`
+- [ ] `#073` Run Playwright headless verification across `site/`, `/admin`, `/dev/showcase`, `/dev/mailbox`, `/api/docs`, auth, LiveView, and mobile viewports (0 console/network errors)
+- [ ] `#074` Final audit of `ROADMAP.md`, `LICENSE`, `THIRD_PARTY_LICENSES.md`, `AGENTS.md` sizes, and clean git status
