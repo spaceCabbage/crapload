@@ -276,12 +276,20 @@ requires-python = ">=3.13"
 dependencies = [
   "crapload>=0.1.0",
 ]
+
+[dependency-groups]
+dev = [
+  "pytest==9.2.0",
+  "pytest-asyncio==1.5.0",
+  "ruff==0.17.6",
+]
 {uv_sources_block}
 [tool.hatch.build.targets.wheel]
 packages = ["server"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 asyncio_mode = "auto"
 
 [tool.ruff]
@@ -1098,7 +1106,11 @@ async def summarize_billing_overview(*, user_id: str | None, db: Any = None) -> 
     sub = await Subscription.objects.filter(user_id=user_id).first(db=db) if user_id else None
     return {{
         "plans": [
-            {{"id": p.pk, "name": getattr(p, "name", ""), "price_cents": getattr(p, "unit_amount_cents", getattr(p, "price_cents", 0))}}
+            {{
+                "id": p.pk,
+                "name": getattr(p, "name", ""),
+                "price_cents": getattr(p, "unit_amount_cents", getattr(p, "price_cents", 0)),
+            }}
             for p in plans
         ],
         "subscription": (
@@ -1429,7 +1441,9 @@ router.path("/", HomePageView.as_view(), name="home", methods=["GET"])
 router.path("/features", FeaturesPageView.as_view(), name="page:features", methods=["GET"])
 router.path("/login", LoginPageView.as_view(), name="page:login", methods=["GET"])
 router.path("/register", RegisterPageView.as_view(), name="page:register", methods=["GET"])
-router.path("/reset-password", ResetPasswordPageView.as_view(), name="page:reset_password", methods=["GET"])
+router.path(
+    "/reset-password", ResetPasswordPageView.as_view(), name="page:reset_password", methods=["GET"]
+)
 router.path("/invite", InvitePageView.as_view(), name="page:invite", methods=["GET"])
 router.path("/account", AccountPageView.as_view(), name="page:account", methods=["GET"])
 router.path("/dashboard", DashboardPageView.as_view(), name="page:dashboard", methods=["GET"])

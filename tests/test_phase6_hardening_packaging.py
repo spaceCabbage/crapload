@@ -8,6 +8,8 @@ import hashlib
 import hmac
 import json
 import secrets
+import shutil
+import subprocess
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -341,6 +343,27 @@ def test_standalone_scaffold_and_upgrade_client(tmp_path: Path) -> None:
     assert (dest / "client" / "vendor" / "crapload-client" / "package.json").is_file()
     pyproject_data = tomllib.loads((dest / "pyproject.toml").read_text(encoding="utf-8"))
     assert pyproject_data["tool"]["hatch"]["build"]["targets"]["wheel"]["packages"] == ["server"]
+    assert pyproject_data["tool"]["pytest"]["ini_options"]["pythonpath"] == ["."]
+    dev_deps = pyproject_data["dependency-groups"]["dev"]
+    assert any(dep.startswith("pytest==") for dep in dev_deps)
+    assert any(dep.startswith("pytest-asyncio==") for dep in dev_deps)
+    assert any(dep.startswith("ruff==") for dep in dev_deps)
+    ruff_bin = shutil.which("ruff")
+    if ruff_bin is not None:
+        fmt = subprocess.run(
+            [ruff_bin, "format", "--check", str(dest / "server"), str(dest / "tests")],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert fmt.returncode == 0, fmt.stdout + fmt.stderr
+        chk = subprocess.run(
+            [ruff_bin, "check", str(dest / "server"), str(dest / "tests")],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert chk.returncode == 0, chk.stdout + chk.stderr
     dockerfile_text = (dest / "Dockerfile").read_text(encoding="utf-8")
     assert dockerfile_text.index(
         "RUN uv sync --no-dev --no-install-project"
