@@ -7,7 +7,7 @@ Master issue and task tracker for building `crapload` across all 5 phases. Updat
 | Phase | Scope | Completed | Total | Status |
 |---|---|---|---|---|
 | Phase 0 | Repo Hygiene, Git Hooks, Licensing, Exact Pins, Dual `AGENTS.md` | 6 | 6 | Complete |
-| Phase 1 | Served-Ready Docs & Core Python Framework (`utils` -> `testing`) | 0 | 20 | In Progress |
+| Phase 1 | Served-Ready Docs & Core Python Framework (`utils` -> `testing`) | 5 | 20 | In Progress |
 | Phase 2 | Native WS Bridge, `@backend` Codegen, `@crapload/client`, Bun Vue SSR, `LiveView` | 0 | 8 | Planned |
 | Phase 3 | Auth Suite, Passkeys/OAuth2, Workspaces, 30+ Mobile UI Kit, PWA/Web Push | 0 | 10 | Planned |
 | Phase 4 | Per-App `/admin` Control Plane, `SKIP LOCKED` Jobs/Cron, Email, Media/S3, Audit | 0 | 9 | Planned |
@@ -26,11 +26,11 @@ Master issue and task tracker for building `crapload` across all 5 phases. Updat
 ## Phase 1 — Core Documentation & Python Framework
 
 ### Core Documentation (`docs/`)
-- [ ] `#007` Author `docs/ARCHITECTURE.md` (frontmatter-ready, full 5-phase architecture + `site/` + `/llms.txt`)
-- [ ] `#008` Author `docs/GETTING_STARTED.md` (zero-to-app onboarding, models, CBVs, Vue pages, deploy)
-- [ ] `#009` Author `docs/MODULES.md` (toggleable batteries via `ENABLED_MODULES` and `.env`)
-- [ ] `#010` Author `docs/OPS_PLAYBOOK.md` (Debian/Ubuntu hardening, `DOCKER-USER`, multi-env deploy, S3/R2 backups)
-- [ ] `#011` Author `docs/AI_AGENT_DX.md` (dual `AGENTS.md`, `/llms.txt`, `Accept: text/markdown`, `--json` CLI introspection)
+- [x] `#007` Author `docs/ARCHITECTURE.md` (frontmatter-ready, full 5-phase architecture + `site/` + `/llms.txt`)
+- [x] `#008` Author `docs/GETTING_STARTED.md` (zero-to-app onboarding, models, CBVs, Vue pages, deploy)
+- [x] `#009` Author `docs/MODULES.md` (toggleable batteries via `ENABLED_MODULES` and `.env`)
+- [x] `#010` Author `docs/OPS_PLAYBOOK.md` (Debian/Ubuntu hardening, `DOCKER-USER`, multi-env deploy, S3/R2 backups)
+- [x] `#011` Author `docs/AI_AGENT_DX.md` (dual `AGENTS.md`, `/llms.txt`, `Accept: text/markdown`, `--json` CLI introspection)
 
 ### Slice A: Foundation (`utils`, `config`, `logging`, `signals`, `modules`)
 - [ ] `#012` Implement `crapload.version` & `crapload.utils.ulid` (monotonic 26-char Crockford Base32 ULIDs)
