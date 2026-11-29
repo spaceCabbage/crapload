@@ -4,7 +4,7 @@
 
 ### Just add business logic.
 
-*The batteries-included async Python 3.13+ & Vue 3 fullstack framework built to age well.*
+*Yes, it is really called Crapload. Because it ships a crapload of production plumbing so you don't have to glue together 40 packages before writing a single feature.*
 
 **Python 3.13+ ASGI · Vue 3 + TypeScript + Tailwind v4 · Bun SSR · PostgreSQL 17 + pgvector · Valkey 8 · Caddy 2**
 
@@ -23,26 +23,26 @@
 
 ## Why Crapload?
 
-Most fullstack projects spend their first six weeks gluing together 30+ libraries—auth, Passkeys, 2FA, Stripe webhooks, background jobs, cron, SSR, WebSockets, client state management, admin panels, and Docker firewall hardening—before a single line of product code ships.
+Every project starts with *"let's keep the stack minimal."* Six weeks later you are maintaining 47 dependencies, debugging a 2 AM Stripe webhook race condition, refereeing a Pinia vs. TanStack Query debate, and discovering that Docker quietly bypassed UFW on port 5432.
 
-**Crapload gives you the entire production stack out of the box, cleanly integrated from one coherent codebase:** Django/DRF developer ergonomics, Django-style DAG migrations with zero-downtime checks, Typed Auto-DI (`Depends()` / `Annotated`), Bun Vue 3 SSR, Elixir-style `LiveView` actors, offline-first `@crapload/client` sync, race-free Stripe billing, multi-provider AI streaming, a LiveView `/admin` Control Plane, and hardened Tailnet-to-Swarm ops—all on **just 6 exact-pinned Python runtime dependencies** and **zero JS state-management bloat**.
+We named it **crapload** because we got tired of pretending every real app doesn't eventually need auth, Passkeys, TOTP 2FA, Stripe billing, background jobs, cron, SSR, WebSockets, an `/admin` panel, backups, and firewall hardening. So Crapload ships all of it out of the box—cleanly wired together, built on **just 6 exact-pinned Python runtime dependencies** and **zero JS state-management bloat**.
 
-| Dimension | Typical DIY Stack | Crapload |
+| Dimension | The "Keep It Simple" DIY Stack | Crapload |
 |---|---|---|
-| **Backend Dependencies** | 25–60 transitive framework/plugin packages | **6 exact-pinned Python packages** + Python 3.13+ stdlib |
+| **Backend Dependencies** | 25–60 framework and plugin packages you don't read | **6 exact-pinned Python packages** + Python 3.13+ stdlib |
 | **Frontend Runtime** | `axios` + `pinia` + `vue-query` + `vue-router` + `unhead` | Pure Vue 3 + **`@crapload/client`** (queries, offline queue, WS, SSR, `<Head>`) |
 | **Database & Migrations** | Hand-rolled SQL or heavy ORM + separate migration tool | Async ORM (`pgvector`, FTS, soft-delete) + **DAG migrations** + zero-downtime linter |
-| **Real-Time & SSR** | Separate Node server, Socket.IO, custom hydration | Native RFC 6455 WS bridge, `PresenceTracker`, **Bun SSR**, `LiveView` actors |
-| **Auth, Billing & Admin** | DIY glue across 4+ SaaS SDKs and templates | Cookie/PAT auth, Passkeys, OAuth2, TOTP 2FA, Workspaces, Stripe sync, `/admin` |
-| **Cache & PubSub** | Redis licensing uncertainty (`RSALv2`/`SSPLv1`) | Pure-Python RESP2/RESP3 client over **BSD-3-Clause Valkey 8** |
-| **Dev-to-Scale Ops** | Localhost-only compose, manual prod setup | `127.0.0.1` + `make up ts` Tailnet previews, `DOCKER-USER` hardening, 1-node-to-N Swarm |
-| **AI Agent Ergonomics** | Scattered conventions and implicit magic | `< 24 KB` `AGENTS.md`, AST slice linter (`doctor --json`), **8 native MCP tools**, `/llms.txt` |
+| **Real-Time & SSR** | Separate Node server, Socket.IO, custom hydration glue | Native RFC 6455 WS bridge, `PresenceTracker`, **Bun SSR**, `LiveView` actors |
+| **Auth, Billing & Admin** | DIY duct tape across 4+ SaaS SDKs and admin templates | Cookie/PAT auth, Passkeys, OAuth2, TOTP 2FA, Workspaces, Stripe sync, `/admin` |
+| **Cache & PubSub** | Redis license anxiety (`RSALv2`/`SSPLv1`) | Pure-Python RESP2/RESP3 client over **BSD-3-Clause Valkey 8** |
+| **Dev-to-Scale Ops** | Localhost-only compose and a prayer in production | `127.0.0.1` + `make up ts` Tailnet previews, `DOCKER-USER` hardening, 1-node-to-N Swarm |
+| **AI Agent Ergonomics** | Tribal knowledge and spaghetti imports | `< 24 KB` `AGENTS.md`, AST slice linter (`doctor --json`), **8 native MCP tools**, `/llms.txt` |
 
 ---
 
 ## Quickstart
 
-Zero PyPI step required. Scaffold a full production-ready project directly from GitHub:
+Zero PyPI ceremony. Zero *"first, configure 14 YAML files."* Scaffold a full app straight from GitHub:
 
 ```bash
 uvx --from git+https://github.com/spaceCabbage/crapload.git crapload new my-app
@@ -54,7 +54,7 @@ make up       # boots Postgres 17, Valkey 8, ASGI server, worker, Bun SSR & Cadd
 Generated projects automatically wire `crapload` to GitHub via `[tool.uv.sources]` in `pyproject.toml`.
 
 > [!TIP]
-> **Private-by-Default Networking & Tailscale Previews**: All host ports (`BIND_IP`, `SERVER_PORT`, `CLIENT_PORT`, `SSR_PORT`, `POSTGRES_HOST_PORT`, `REDIS_HOST_PORT`, `CADDY_HTTP_PORT`, `CADDY_HTTPS_PORT`, `CADDY_TS_PORT`) are `.env`-overridable and bind to `127.0.0.1` by default—never `0.0.0.0` for Postgres or Valkey. Run `make up ts` to auto-detect your Tailscale MagicDNS host and preview privately over HTTPS via `tailscale serve`, or `make swarm-up` to run as a single-node Docker Swarm stack.
+> **Private-by-Default Networking & Tailscale Previews**: All host ports (`BIND_IP`, `SERVER_PORT`, `CLIENT_PORT`, `SSR_PORT`, `POSTGRES_HOST_PORT`, `REDIS_HOST_PORT`, `CADDY_HTTP_PORT`, `CADDY_HTTPS_PORT`, `CADDY_TS_PORT`) are `.env`-overridable and bind to `127.0.0.1` by default—never `0.0.0.0` for Postgres or Valkey, because exposing port 5432 to the open internet is a rite of passage nobody actually needs. Run `make up ts` to auto-detect your Tailscale MagicDNS host and preview privately over HTTPS via `tailscale serve`, or `make swarm-up` to run as a single-node Docker Swarm stack.
 
 <details>
 <summary><strong>More installation options (global CLI, starter template, local docs hub)</strong></summary>
@@ -108,7 +108,7 @@ flowchart LR
 
 ### The 6-Dependency Budget
 
-Crapload's core dependency discipline is enforced automatically in CI via AST checks (`crapload doctor --json`). Every runtime package is exact-pinned (`==`) and confined to a strict import boundary:
+Despite the name, we are weirdly stingy about dependencies. CI fails the build via AST inspection (`crapload doctor --json`) if anyone sneaks in a 7th Python runtime package or imports one outside its designated boundary:
 
 | Package | Version | License | Enforced Boundary |
 |---|---|---|---|
@@ -125,7 +125,7 @@ Crapload's core dependency discipline is enforced automatically in CI via AST ch
 
 ## Code Tour
 
-### 1. Define One Model, API Resource & `/admin` View
+### 1. One Model -> Full-Stack (Without the Boilerplate Marathon)
 
 ```python
 from crapload.admin import ModelAdmin, admin_site
@@ -170,7 +170,7 @@ class NoteAdmin(ModelAdmin):
     search_fields = ("title", "body")
 ```
 
-### 2. Inject Typed Dependencies with `Depends()` and `Annotated`
+### 2. Inject Typed Dependencies (Without Turning Your Codebase Into Java)
 
 ```python
 from typing import Annotated
@@ -188,7 +188,7 @@ async def publish_note(
     return await service.publish(note_id=note_id, actor_id=actor_id)
 ```
 
-### 3. Consume in Vue 3 with Zero State-Management Bloat
+### 3. Consume in Vue 3 (Without Installing Three State Managers)
 
 ```vue
 <script setup lang="ts">
@@ -213,7 +213,7 @@ useSubscription('notes', () => { void refetch() })
 </script>
 ```
 
-### 4. Scaffold an Entire Vertical Slice in Two Commands
+### 4. Or Just Let the CLI Write the Boring Parts
 
 Generate the model, `services.py` domain layer, `ResourceView`, schemas, router, `/admin` registration, Vue 3 page, and pytest suite in one shot:
 
@@ -226,7 +226,7 @@ crapload generate   # generates typed client hooks in client/src/generated/backe
 
 ## Stay Sane Implementing Stripe
 
-Inspired by the Theo Browne / [Benploni "How I Stay Sane Implementing Stripe"](https://benploni.com/blog/how-i-stay-sane-implementing-stripe) architecture, `crapload.billing` eliminates split-brain checkout and webhook race conditions:
+Because nothing ruins a Friday afternoon faster than a customer paying you money and your webhook arriving three seconds after the redirect. Inspired by the Theo Browne / [Benploni "How I Stay Sane Implementing Stripe"](https://benploni.com/blog/how-i-stay-sane-implementing-stripe) pattern, `crapload.billing` keeps checkout and webhooks cleanly in sync:
 
 ```text
   Authenticated User / Workspace
@@ -251,7 +251,7 @@ Gate any endpoint declaratively with `HasEntitlement("pro_export")`, `WithinQuot
 
 ## Batteries
 
-Every subsystem below ships cleanly integrated and independently toggleable via `ENABLED_MODULES` and `.env`:
+Yes, there really is a crapload in here. Everything below ships integrated, tested, and toggleable via `ENABLED_MODULES` and `.env`—turn off what you don't need and pretend you wrote the rest yourself:
 
 | Subsystem | Module / Directory | Highlights |
 |---|---|---|
@@ -271,7 +271,7 @@ Every subsystem below ships cleanly integrated and independently toggleable via 
 
 ## Built-In Guardrails
 
-Crapload enforces architectural discipline mechanically so both human teams and AI agents can scale an app past 100k+ lines without rot:
+Guardrails so future-you doesn't curse present-you at 100k+ lines:
 
 - **AST Dependency & Slice Boundary Linter (`crapload doctor --json`)**: Fails CI if banned libraries are imported, if core layers violate acyclic ordering, or if one vertical slice (`server/apps/<slice>/`) reaches into another slice's private `views`, `routes`, `admin`, or `models`.
 - **Thin Views + `services.py` Boundary**: `crapload startapp`, `crapload scaffold`, and [`starter/`](starter/) keep HTTP handlers thin and isolate business logic inside `services.py`.
@@ -282,7 +282,7 @@ Crapload enforces architectural discipline mechanically so both human teams and 
 
 ## Ops & Swarm
 
-Day-to-day development and single-node-to-multi-node Swarm operations share one consistent `Makefile` interface:
+From loopback to multi-node Swarm—no Kubernetes PhD required:
 
 ```bash
 make setup                 # Generate .env (chmod 600, CSPRNG keys) and data directories
@@ -317,7 +317,7 @@ make check                 # Ruff + Prettier + vue-tsc + AGENTS.md budget + crap
 
 ## AI-Native DX
 
-Crapload treats AI legibility as a first-class engineering constraint ([docs/AI_AGENT_DX.md](docs/AI_AGENT_DX.md)):
+Built for humans—and the overly confident AI agents helping them ([docs/AI_AGENT_DX.md](docs/AI_AGENT_DX.md)):
 
 - **Dual `< 24 KB` `AGENTS.md`**: Framework contributor guide ([`AGENTS.md`](AGENTS.md)) and generated app guide ([`starter/AGENTS.md`](starter/AGENTS.md) / [`AGENTS.md.tmpl`](packages/crapload/src/crapload/templates/AGENTS.md.tmpl)), size-enforced in `.githooks/pre-commit` and CI.
 - **Built-In Stdio MCP Server (`crapload mcp`)**: Bundled configs in [`.agents/plugins/crapload-dev/`](.agents/plugins/crapload-dev/) and [`starter/.agents/`](starter/.agents/) expose 8 live tools (`crapload_doctor`, `crapload_manifest`, `crapload_routes`, `crapload_schema`, `crapload_docs`, `crapload_logs`, `crapload_migration_preview`, `crapload_swarm_status`) alongside headless Playwright MCP.
@@ -347,6 +347,7 @@ Crapload treats AI legibility as a first-class engineering constraint ([docs/AI_
 - **100% Clean-Room MIT**: Every line of Crapload, `@crapload/client`, `starter/`, `ops/`, and `site/` is authored from scratch under the [MIT License](LICENSE).
 - **BSD-3-Clause Valkey 8**: Default cache and pub/sub broker (100% RESP2/RESP3 Redis-compatible) avoiding SSPL/RSAL licensing traps.
 - **Linux `DOCKER-USER` Hardening**: [`ops/provision.sh`](ops/provision.sh) installs persistent `DOCKER-USER` firewall chains so Docker NAT never bypasses UFW.
+- **Branching & Releases**: Open pull requests against `dev`. Merges into `main` run the full CI suite (including live Postgres 17 + Valkey 8 integration tests) and automatically bump SemVer, tag, build artifacts, and publish a GitHub Release.
 
 ```bash
 # Contributor setup & full framework verification suite

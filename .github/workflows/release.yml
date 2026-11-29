@@ -55,14 +55,17 @@ jobs:
         run: |
           PLAN_JSON=$(python3 ops/release_version.py --bump "${{ inputs.bump || 'auto' }}" --json)
           echo "Release plan: ${PLAN_JSON}"
-          python3 -c '
+          python3 - "${PLAN_JSON}" <<'EOF'
           import json, os, sys
           data = json.loads(sys.argv[1])
+          should = str(data["should_release"]).lower()
+          version = data["version"]
+          tag = data["tag"]
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
-              fh.write(f"should_release={str(data[\"should_release\"]).lower()}\n")
-              fh.write(f"version={data[\"version\"]}\n")
-              fh.write(f"tag={data[\"tag\"]}\n")
-          ' "${PLAN_JSON}"
+              fh.write(f"should_release={should}\n")
+              fh.write(f"version={version}\n")
+              fh.write(f"tag={tag}\n")
+          EOF
 
       - name: Apply version bump across repo
         if: steps.plan.outputs.should_release == 'true'
