@@ -392,6 +392,7 @@ volumes:
       - "127.0.0.1:${REDIS_HOST_PORT:-6379}:6379"
 
   server:
+    pull_policy: build
     environment:
       DEBUG: "true"
       ENVIRONMENT: development
@@ -405,6 +406,7 @@ volumes:
       - ./data:/app/data
 
   ssr:
+    pull_policy: build
     ports:
       - "127.0.0.1:${CLIENT_PORT:-5173}:${CLIENT_PORT:-5173}"
     environment:
@@ -419,6 +421,7 @@ volumes:
       - ./VERSION:/app/VERSION:ro
 
   caddy:
+    pull_policy: build
     environment:
       ENVIRONMENT: development
       CLIENT_PORT: ${CLIENT_PORT:-5173}
@@ -797,8 +800,10 @@ endif
 PROJECT_NAME ?= __CLEANED__
 ENVIRONMENT ?= development
 DOMAIN ?= localhost
+BIND_IP ?= 127.0.0.1
 SERVER_PORT ?= 8000
 CLIENT_PORT ?= 5173
+CADDY_HTTP_PORT ?= 80
 CADDY_HTTPS_PORT ?= 443
 CADDY_TS_PORT ?= 8080
 TS_HTTPS_PORT ?= 443
@@ -813,64 +818,204 @@ else
 endif
 
 COMPOSE := docker compose $(COMPOSE_FILES)
+FILTER_FLAGS := for f in $${FLAGS}; do case "$$f" in server|client|valkey|caddy|worker|postgres|ssr) SERVICES="$${SERVICES} $$f" ;; *) case "$$f" in *s*) SERVICES="$${SERVICES} server";; esac; case "$$f" in *c*) SERVICES="$${SERVICES} client";; esac; case "$$f" in *r*) SERVICES="$${SERVICES} valkey";; esac; case "$$f" in *d*) SERVICES="$${SERVICES} caddy";; esac; case "$$f" in *w*) SERVICES="$${SERVICES} worker";; esac; case "$$f" in *p*) SERVICES="$${SERVICES} postgres";; esac; case "$$f" in *b*) SERVICES="$${SERVICES} ssr";; esac ;; esac; done; [ -n "$${SERVICES}" ]
 
-.PHONY: help setup setup-prod up down restart build logs status urls swarm-up swarm-up-ts swarm-dev swarm-down swarm-init swarm-join-cmd swarm-status scale sync-secrets pull-bugs backup verify-backup restore purge migrations migrate rollback superuser seed generate test lint format check
+.PHONY: help setup setup-prod deps up down restart restart-all build build-clean logs status urls dev shell cli doctor routes schema swarm-up swarm-up-ts swarm-dev swarm-down swarm-init swarm-join-cmd swarm-status scale sync-secrets pull-bugs backup verify-backup restore deploy purge makemigrations migrations migrate rollback superuser seed generate test lint format typecheck check
 
 .DEFAULT_GOAL := help
 
-GOALS := $(filter-out help setup setup-prod up down restart build logs status urls swarm-up swarm-up-ts swarm-dev swarm-down swarm-init swarm-join-cmd swarm-status scale sync-secrets pull-bugs backup verify-backup restore purge migrations migrate rollback superuser seed generate test lint format check,$(MAKECMDGOALS))
+GOALS := $(filter-out help setup setup-prod deps up down restart restart-all build build-clean logs status urls dev shell cli doctor routes schema swarm-up swarm-up-ts swarm-dev swarm-down swarm-init swarm-join-cmd swarm-status scale sync-secrets pull-bugs backup verify-backup restore deploy purge makemigrations migrations migrate rollback superuser seed generate test lint format typecheck check,$(MAKECMDGOALS))
 ifneq ($(GOALS),)
 $(eval $(GOALS):;@:)
 endif
+
+help:
+\t@if [ -z "$(MAKECMDGOALS)" ] || [ "$(firstword $(MAKECMDGOALS))" = "help" ]; then \\
+\t\techo "Crapload App (__CLEANED__) v$(APP_VERSION)"; \\
+\t\techo "==================================================================="; \\
+\t\techo "Lifecycle & Stack:"; \\
+\t\techo "  make setup            Generate .env (chmod 600, CSPRNG keys), init dirs & sync deps"; \\
+\t\techo "  make setup-prod       Configure .env for production mode"; \\
+\t\techo "  make deps             Sync local Python (.venv) & client (bun) dependencies"; \\
+\t\techo "  make up [ts|lan]      Start Compose stack (loopback, 'ts' for Tailscale, 'lan' for LAN)"; \\
+\t\techo "  make down             Stop Compose stack & tear down active Tailscale serve"; \\
+\t\techo "  make restart [flags]  Restart all or selected services (e.g. 'make restart sc')"; \\
+\t\techo "  make restart-all      Full down + up restart (including Postgres and Valkey)"; \\
+\t\techo "  make build [flags]    Build Docker images (e.g. 'make build s', add 'clean')"; \\
+\t\techo "  make build-clean      Build all Docker images without cache"; \\
+\t\techo "  make logs [flags]     Follow container logs ('make logs sw', 'make logs h' for flags)"; \\
+\t\techo "  make status           Show running containers, /api/health probe & active URLs"; \\
+\t\techo "  make urls             Print active local / Tailscale / /admin URLs"; \\
+\t\techo "  make dev              Run local ASGI + Vite dev servers via crapload dev"; \\
+\t\techo "  make purge            DANGER: stop stack & wipe Docker volumes (5s countdown)"; \\
+\t\techo ""; \\
+\t\techo "Database, CLI & QA:"; \\
+\t\techo "  make shell            Launch interactive Crapload Python shell"; \\
+\t\techo "  make cli <cmd>        Pass-through to uv run crapload <cmd>"; \\
+\t\techo "  make doctor           Run architecture & environment health diagnostics"; \\
+\t\techo "  make routes / schema  Print registered HTTP/WS routes or ORM schema"; \\
+\t\techo "  make makemigrations   Generate reversible UP_SQL / DOWN_SQL migrations"; \\
+\t\techo "  make migrate          Apply database migrations"; \\
+\t\techo "  make rollback         Roll back latest database migration"; \\
+\t\techo "  make superuser        Create admin user interactively"; \\
+\t\techo "  make seed             Run registered database seeders"; \\
+\t\techo "  make generate         Regenerate @backend TypeScript client"; \\
+\t\techo "  make pull-bugs        Export in-app bug reports & traces to data/bugs_export/"; \\
+\t\techo "  make test             Run pytest suite"; \\
+\t\techo "  make lint             Run ruff lint checks"; \\
+\t\techo "  make format           Format server & client code"; \\
+\t\techo "  make typecheck        Run client vue-tsc type check"; \\
+\t\techo "  make check            Run format check, crapload doctor, and pytest"; \\
+\t\techo ""; \\
+\t\techo "Backups & Docker Swarm:"; \\
+\t\techo "  make backup           Create encrypted Postgres + media backup"; \\
+\t\techo "  make verify-backup    Verify latest encrypted backup without restoring"; \\
+\t\techo "  make restore F=<path> Decrypt & restore backup"; \\
+\t\techo "  make deploy           Zero-downtime rolling deploy with rollback gate"; \\
+\t\techo "  make swarm-up         Init single-node Swarm & deploy docker-stack.yml"; \\
+\t\techo "  make swarm-up-ts      Init Swarm on Tailscale interface"; \\
+\t\techo "  make swarm-dev        Deploy hot-reload Swarm stack"; \\
+\t\techo "  make swarm-down       Remove Swarm stack"; \\
+\t\techo "  make swarm-join-cmd   Print worker VPS provision + Swarm join commands"; \\
+\t\techo "  make swarm-status     Inspect Swarm nodes and service replicas"; \\
+\t\techo "  make scale            Scale services (e.g. make scale REPLICAS='server=3 worker=2')"; \\
+\t\techo "  make sync-secrets     Sync .env credentials into Docker Swarm Secrets"; \\
+\t\techo ""; \\
+\t\techo "Service flags: s=server  c=client  r=valkey  d=caddy  w=worker  p=postgres  b=ssr"; \\
+\tfi
 
 _init_data_dirs:
 \t@mkdir -p data/logs data/mediafiles data/staticfiles data/caddy_data data/caddy_config data/backups data/bugs
 \t@chmod 750 data/logs data/mediafiles data/staticfiles data/caddy_data data/caddy_config data/backups data/bugs 2>/dev/null || true
 
+deps:
+\t@uv sync
+\t@if [ -d client ] && command -v bun >/dev/null 2>&1; then bun install --cwd client; fi
+
 setup: _init_data_dirs
 \t@test -f .env || cp .env.example .env
+\t@chmod 600 .env 2>/dev/null || true
 \t@git config core.hooksPath .githooks || true
-\t@uv sync
+\t@$(MAKE) --no-print-directory deps
+\t@echo "Setup complete. Next: 'make up' -> 'make migrate' -> 'make superuser'"
 
 setup-prod: _init_data_dirs
 \t@test -f .env || cp .env.example .env
+\t@chmod 600 .env 2>/dev/null || true
 \t@python3 -c 'import pathlib, re; p=pathlib.Path(".env"); t=p.read_text(); t=re.sub(r"^ENVIRONMENT=.*$$", "ENVIRONMENT=production", t, flags=re.M); t=re.sub(r"^DEBUG=.*$$", "DEBUG=false", t, flags=re.M); p.write_text(t)'
 
 up: _init_data_dirs
-\t@if echo " $(GOALS) " | grep -q " ts "; then \
-\t\tTS_HOST=$$(tailscale status --json 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); print((d.get("Self") or {}).get("DNSName","").rstrip("."))' 2>/dev/null || true); \
-\t\tif [ -z "$$TS_HOST" ]; then echo "ERROR: Tailscale MagicDNS host not found." >&2; exit 1; fi; \
-\t\tTS_SERVE_HOST="$$TS_HOST" $(COMPOSE) up -d --remove-orphans; \
-\t\ttailscale serve --https=$(TS_HTTPS_PORT) off >/dev/null 2>&1 || true; \
-\t\ttailscale serve --bg --https=$(TS_HTTPS_PORT) http://127.0.0.1:$(CADDY_TS_PORT); \
-\telif echo " $(GOALS) " | grep -q " lan "; then \
-\t\tCADDY_HTTP_BIND="$(LAN_HOST)" CADDY_HTTPS_BIND="$(LAN_HOST)" $(COMPOSE) up -d --remove-orphans; \
-\telse \
-\t\t$(COMPOSE) up -d --remove-orphans; \
+\t@if [ ! -f .env ]; then $(MAKE) --no-print-directory setup; fi
+\t@if echo " $(GOALS) " | grep -q " ts " && echo " $(GOALS) " | grep -q " lan "; then \\
+\t\tTS_HOST=$$(tailscale status --json 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); print((d.get("Self") or {}).get("DNSName","").rstrip("."))' 2>/dev/null || true); \\
+\t\tif [ -z "$$TS_HOST" ]; then echo "ERROR: Tailscale MagicDNS host not found." >&2; exit 1; fi; \\
+\t\tif [ -z "$(LAN_HOST)" ]; then echo "ERROR: Set LAN_HOST=<ip-or-hostname> in .env first." >&2; exit 1; fi; \\
+\t\tTS_SERVE_HOST="$$TS_HOST" CADDY_HTTP_BIND="$(LAN_HOST)" CADDY_HTTPS_BIND="$(LAN_HOST)" $(COMPOSE) up -d --remove-orphans; \\
+\t\ttailscale serve --https=$(TS_HTTPS_PORT) off >/dev/null 2>&1 || true; \\
+\t\ttailscale serve --bg --https=$(TS_HTTPS_PORT) http://127.0.0.1:$(CADDY_TS_PORT); \\
+\telif echo " $(GOALS) " | grep -q " ts "; then \\
+\t\tTS_HOST=$$(tailscale status --json 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); print((d.get("Self") or {}).get("DNSName","").rstrip("."))' 2>/dev/null || true); \\
+\t\tif [ -z "$$TS_HOST" ]; then echo "ERROR: Tailscale MagicDNS host not found." >&2; exit 1; fi; \\
+\t\tTS_SERVE_HOST="$$TS_HOST" CADDY_HTTP_BIND=127.0.0.1 CADDY_HTTPS_BIND=127.0.0.1 $(COMPOSE) up -d --remove-orphans; \\
+\t\ttailscale serve --https=$(TS_HTTPS_PORT) off >/dev/null 2>&1 || true; \\
+\t\ttailscale serve --bg --https=$(TS_HTTPS_PORT) http://127.0.0.1:$(CADDY_TS_PORT); \\
+\telif echo " $(GOALS) " | grep -q " lan "; then \\
+\t\tif [ -z "$(LAN_HOST)" ]; then echo "ERROR: Set LAN_HOST=<ip-or-hostname> in .env first." >&2; exit 1; fi; \\
+\t\tCADDY_HTTP_BIND="$(LAN_HOST)" CADDY_HTTPS_BIND="$(LAN_HOST)" $(COMPOSE) up -d --remove-orphans; \\
+\telse \\
+\t\tif command -v tailscale >/dev/null 2>&1 && tailscale serve status 2>/dev/null | grep -q "http://127.0.0.1:$(CADDY_TS_PORT)"; then \\
+\t\t\ttailscale serve --https=$(TS_HTTPS_PORT) off >/dev/null 2>&1 || true; \\
+\t\tfi; \\
+\t\t$(COMPOSE) up -d --remove-orphans; \\
 \tfi
 \t@$(MAKE) --no-print-directory urls
 
 down:
-\t@if command -v tailscale >/dev/null 2>&1 && tailscale serve status 2>/dev/null | grep -q "http://127.0.0.1:$(CADDY_TS_PORT)"; then \
-\t\ttailscale serve --https=$(TS_HTTPS_PORT) off >/dev/null 2>&1 || true; \
+\t@if command -v tailscale >/dev/null 2>&1 && tailscale serve status 2>/dev/null | grep -q "http://127.0.0.1:$(CADDY_TS_PORT)"; then \\
+\t\ttailscale serve --https=$(TS_HTTPS_PORT) off >/dev/null 2>&1 || true; \\
 \tfi
 \t@$(COMPOSE) down
 
 restart:
-\t@$(COMPOSE) restart
+\t@FLAGS="$(strip $(filter-out $@,$(MAKECMDGOALS)))"; SERVICES=""; \\
+\tif [ -z "$$FLAGS" ]; then \\
+\t\t$(COMPOSE) restart; \\
+\telse \\
+\t\t$(FILTER_FLAGS) || { echo "ERROR: Unknown flags: $$FLAGS (use s c r d w p b; run 'make logs h' for help)" >&2; exit 1; }; \\
+\t\t$(COMPOSE) restart $$SERVICES; \\
+\tfi
+
+restart-all: down up
 
 build:
-\t@$(COMPOSE) build
+\t@RAW="$(strip $(filter-out $@,$(MAKECMDGOALS)))"; FLAGS=""; NO_CACHE=""; SERVICES=""; \\
+\tfor f in $$RAW; do case "$$f" in clean|--no-cache) NO_CACHE="--no-cache" ;; *) FLAGS="$$FLAGS $$f" ;; esac; done; \\
+\tFLAGS="$$(echo $$FLAGS)"; \\
+\tif [ -z "$$FLAGS" ]; then \\
+\t\t$(COMPOSE) build $$NO_CACHE; \\
+\telse \\
+\t\t$(FILTER_FLAGS) || { echo "ERROR: Unknown flags: $$FLAGS (use s c r d w p b; add 'clean' for --no-cache)" >&2; exit 1; }; \\
+\t\t$(COMPOSE) build $$NO_CACHE $$SERVICES; \\
+\tfi
+
+build-clean:
+\t@$(COMPOSE) build --no-cache
 
 logs:
-\t@$(COMPOSE) logs -f --tail=150
+\t@FLAGS="$(strip $(filter-out $@,$(MAKECMDGOALS)))"; SERVICES=""; \\
+\tif [ -z "$$FLAGS" ]; then \\
+\t\t$(COMPOSE) logs -f --tail=150; \\
+\telif [ "$$FLAGS" = "h" ] || [ "$$FLAGS" = "help" ] || [ "$$FLAGS" = "-h" ] || [ "$$FLAGS" = "--help" ]; then \\
+\t\techo "Usage: make logs [FLAGS]"; \\
+\t\techo "  make logs        All services"; \\
+\t\techo "  make logs s      Server only"; \\
+\t\techo "  make logs sw     Server + Worker (combined or space-separated: 'make logs s w')"; \\
+\t\techo "Flags: s=server  c=client  r=valkey  d=caddy  w=worker  p=postgres  b=ssr"; \\
+\telse \\
+\t\t$(FILTER_FLAGS) || { echo "ERROR: Unknown flags: $$FLAGS (use s c r d w p b; run 'make logs h' for help)" >&2; exit 1; }; \\
+\t\t$(COMPOSE) logs -f --tail=150 $$SERVICES; \\
+\tfi
 
 status:
 \t@$(COMPOSE) ps
+\t@echo ""
+\t@echo "Health probe:"
+\t@curl -fsS "http://127.0.0.1:$(SERVER_PORT)/api/health" 2>/dev/null || echo "server not reachable yet"
+\t@echo ""
 \t@$(MAKE) --no-print-directory urls
 
 urls:
-\t@echo "Crapload v$(APP_VERSION) — https://$(DOMAIN):$(CADDY_HTTPS_PORT)/ (features: /features, bugs: /bugs)"
+\t@TS_HOST=$$(grep -E '^TS_SERVE_HOST=' .env 2>/dev/null | cut -d '=' -f2 | tr -d '[:space:]'); \\
+\tTS_SUFFIX=""; [ "$(TS_HTTPS_PORT)" != "443" ] && TS_SUFFIX=":$(TS_HTTPS_PORT)"; \\
+\techo "--- Crapload (__CLEANED__) v$(APP_VERSION) Access URLs ($(ENVIRONMENT)) ---"; \\
+\techo "  Local API:    http://127.0.0.1:$(SERVER_PORT)/api/health"; \\
+\techo "  Local Web:    https://localhost:$(CADDY_HTTPS_PORT)/"; \\
+\techo "  Admin:        https://localhost:$(CADDY_HTTPS_PORT)/admin"; \\
+\techo "  API Docs:     https://localhost:$(CADDY_HTTPS_PORT)/api/docs"; \\
+\techo "  Features:     https://localhost:$(CADDY_HTTPS_PORT)/features"; \\
+\techo "  Bug Triage:   https://localhost:$(CADDY_HTTPS_PORT)/bugs"; \\
+\tif [ -n "$$TS_HOST" ]; then \\
+\t\techo "  Tailscale:    https://$$TS_HOST$$TS_SUFFIX/"; \\
+\t\techo "  TS /admin:    https://$$TS_HOST$$TS_SUFFIX/admin"; \\
+\tfi
+
+dev:
+\t@uv run crapload dev
+
+shell:
+\t@uv run crapload shell
+
+cli:
+\t@uv run crapload $(GOALS)
+
+doctor:
+\t@uv run crapload doctor
+
+routes:
+\t@uv run crapload routes
+
+schema:
+\t@uv run crapload schema
 
 swarm-up:
 \t@uv run crapload swarm up --stack __CLEANED__
@@ -899,8 +1044,10 @@ scale:
 sync-secrets:
 \t@uv run crapload swarm sync-secrets
 
-migrations:
+makemigrations:
 \t@uv run crapload makemigrations
+
+migrations: makemigrations
 
 migrate:
 \t@uv run crapload migrate
@@ -926,7 +1073,12 @@ verify-backup:
 restore:
 \t@bash ops/backup.sh restore $(F)
 
+deploy:
+\t@bash ops/deploy.sh
+
 purge:
+\t@echo "WARNING: This will stop the stack and wipe all Docker volumes! Ctrl+C within 5s to cancel..."
+\t@sleep 5
 \t@$(COMPOSE) down -v --remove-orphans
 
 generate:
@@ -940,6 +1092,9 @@ lint:
 
 format:
 \t@uv run crapload format
+
+typecheck:
+\t@if [ -d client/node_modules ]; then bun run --cwd client typecheck; fi
 
 check:
 \t@uv run crapload format --check

@@ -9,6 +9,7 @@ services:
       - "127.0.0.1:${REDIS_HOST_PORT:-6379}:6379"
 
   server:
+    pull_policy: build
     environment:
       DEBUG: "true"
       ENVIRONMENT: development
@@ -25,15 +26,18 @@ services:
       - ./data:/app/data
 
   worker:
+    pull_policy: build
     volumes:
       - ./server:/app/server
       - ./data:/app/data
 
   ssr:
+    pull_policy: build
     volumes:
       - ./client/src:/workspace/starter/client/src:ro
 
   client:
+    pull_policy: build
     image: ${REGISTRY_HOST:-127.0.0.1}:${REGISTRY_PORT:-5000}/${PROJECT_NAME:-crapload-starter}-ssr:${IMAGE_TAG:-latest}
     build:
       context: ..
@@ -64,6 +68,7 @@ services:
       - internal
 
   caddy:
+    pull_policy: build
     environment:
       ENVIRONMENT: development
       CLIENT_PORT: ${CLIENT_PORT:-5173}

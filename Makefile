@@ -1,4 +1,9 @@
-.PHONY: help setup hooks deps lint format format-check typecheck test test-coverage check
+.PHONY: help setup hooks deps lint format format-check typecheck test test-coverage check up down status logs site
+
+GOALS := $(filter-out help setup hooks deps lint format format-check typecheck test test-coverage check up down status logs site,$(MAKECMDGOALS))
+ifneq ($(GOALS),)
+$(eval $(GOALS):;@:)
+endif
 
 help:
 	@echo "Crapload Framework Development"
@@ -13,6 +18,13 @@ help:
 	@echo "  make test           - Run pytest test suite"
 	@echo "  make test-coverage  - Run tests with coverage summary (if configured)"
 	@echo "  make check          - Run git-hygiene checks, format check, lint, typecheck, and pytest"
+	@echo ""
+	@echo "Starter App & Docs Hub:"
+	@echo "  make up [ts|lan]    - Start starter Compose stack (delegates to starter/Makefile)"
+	@echo "  make down           - Stop starter Compose stack & Tailscale serve"
+	@echo "  make status         - Show starter container status & active URLs"
+	@echo "  make logs [flags]   - Follow starter container logs (e.g. 'make logs s w')"
+	@echo "  make site           - Run local docs & showcase hub (site/)"
 
 setup: hooks deps
 
@@ -60,3 +72,18 @@ check:
 	@if [ -d packages/crapload-client/node_modules ]; then bun run --cwd packages/crapload-client format:check && bun run --cwd packages/crapload-client typecheck && bun run --cwd packages/crapload-client test; fi
 	@uv run pytest -v
 	@echo "✅ All checks passed"
+
+up:
+	@$(MAKE) -C starter up $(GOALS)
+
+down:
+	@$(MAKE) -C starter down
+
+status:
+	@$(MAKE) -C starter status
+
+logs:
+	@$(MAKE) -C starter logs $(GOALS)
+
+site:
+	@uv run uvicorn --app-dir site server.app:app --reload

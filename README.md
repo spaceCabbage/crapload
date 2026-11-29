@@ -15,7 +15,7 @@
 [![Valkey 8](https://img.shields.io/badge/Valkey-8_BSD--3--Clause-0EA5E9?style=flat-square)](starter/docker-compose.yml)
 [![PostgreSQL 17](https://img.shields.io/badge/PostgreSQL-17_%2B_pgvector-336791?style=flat-square&logo=postgresql&logoColor=white)](starter/docker-compose.yml)
 
-[Quickstart](#quickstart) · [Why Crapload](#why-crapload) · [Architecture](#architecture) · [Code Tour](#code-tour) · [Batteries](#batteries) · [Ops & Swarm](#ops--swarm) · [AI-Native DX](#ai-native-dx) · [Docs](#docs)
+[Quickstart](#quickstart) · [Copy for AI](#copy-for-ai) · [Why Crapload](#why-crapload) · [Architecture](#architecture) · [Code Tour](#code-tour) · [Batteries](#batteries) · [Ops & Swarm](#ops--swarm) · [AI-Native DX](#ai-native-dx) · [Docs](#docs)
 
 </div>
 
@@ -90,6 +90,52 @@ uv run uvicorn --app-dir site server.app:app --reload
 ```
 
 </details>
+
+---
+
+## Copy for AI
+
+Hand this directly to your coding agent (Antigravity, Claude Code, Cursor, or Codex) to scaffold, boot, and verify a new Crapload app from scratch:
+
+```text
+Set up and run a new Crapload fullstack project from GitHub:
+
+1. Scaffold & Bootstrap
+   uvx --refresh --from git+https://github.com/spaceCabbage/crapload.git crapload new my-app
+   cd my-app
+   make setup        # creates .env (chmod 600, CSPRNG keys), data/ dirs, .venv, and client deps
+   make check        # verifies formatting, crapload doctor --json, and pytest
+
+2. Start, Migrate & Inspect
+   make up           # boots Postgres 17, Valkey 8, ASGI server, worker, Bun SSR & Caddy on 127.0.0.1
+   # Or for private Tailscale HTTPS preview: make up ts
+   make migrate
+   make superuser
+   make status       # container status + /api/health probe
+   make urls         # local / Tailscale / /admin / /api/docs URLs
+
+3. Daily Makefile Ergonomics (flags: s=server c=client r=valkey d=caddy w=worker p=postgres b=ssr)
+   make help         # full command list
+   make logs sw      # follow server + worker logs ('make logs h' for flag help)
+   make restart sc   # restart server + client
+   make restart-all  # full down + up restart
+   make build c clean
+   make shell        # interactive Crapload shell
+   make pull-bugs    # export browser/server traces to data/bugs_export/
+   make down         # stop Compose stack & tear down Tailscale serve
+
+4. Development Rules & Agent Introspection
+   - Read AGENTS.md in the generated project root before writing code.
+   - Generate new vertical slices with:
+       uv run crapload scaffold <resource> field:type ... --soft-delete
+       uv run crapload generate
+   - Keep HTTP views/ResourceViews thin and put business logic in services.py.
+   - Never cross-import private views/models/routes/admin across server/apps/<slice>/.
+   - Never expose Postgres (5432) or Valkey (6379) on 0.0.0.0.
+   - Use built-in `uv run crapload mcp` or JSON introspection (`uv run crapload doctor --json`,
+     `uv run crapload routes --json`, `uv run crapload schema --json`, `uv run crapload logs --json`).
+   - Verify UI and console/network cleanliness (via Playwright if available) and run `make check` before finishing.
+```
 
 ---
 

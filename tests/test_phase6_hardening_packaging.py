@@ -364,6 +364,52 @@ def test_standalone_scaffold_and_upgrade_client(tmp_path: Path) -> None:
             check=False,
         )
         assert chk.returncode == 0, chk.stdout + chk.stderr
+    make_bin = shutil.which("make")
+    if make_bin is not None:
+        help_res = subprocess.run(
+            [make_bin, "-C", str(dest), "help"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert help_res.returncode == 0, help_res.stdout + help_res.stderr
+        assert "Nothing to be done" not in help_res.stdout
+        for cmd in (
+            "make setup",
+            "make deps",
+            "make up",
+            "make down",
+            "make restart",
+            "make restart-all",
+            "make build-clean",
+            "make logs",
+            "make status",
+            "make shell",
+            "make doctor",
+            "make makemigrations",
+            "make check",
+            "make deploy",
+            "make swarm-up",
+        ):
+            assert cmd in help_res.stdout, f"Missing {cmd!r} in make help output"
+        logs_help = subprocess.run(
+            [make_bin, "-C", str(dest), "logs", "h"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert logs_help.returncode == 0, logs_help.stdout + logs_help.stderr
+        assert "s=server" in logs_help.stdout and "w=worker" in logs_help.stdout
+        for dry_args in (["logs", "sw"], ["restart", "sc"], ["build", "c", "clean"]):
+            dry_res = subprocess.run(
+                [make_bin, "-C", str(dest), "-n", *dry_args],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            assert dry_res.returncode == 0, dry_res.stdout + dry_res.stderr
+    compose_dev_text = (dest / "docker-compose.dev.yml").read_text(encoding="utf-8")
+    assert compose_dev_text.count("pull_policy: build") == 3
     dockerfile_text = (dest / "Dockerfile").read_text(encoding="utf-8")
     assert dockerfile_text.index(
         "RUN uv sync --no-dev --no-install-project"
