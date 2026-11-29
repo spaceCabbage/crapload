@@ -81,10 +81,7 @@ class AddColumn:
     column: ColumnSpec
 
     def to_sql(self) -> str:
-        return (
-            f"ALTER TABLE {quote_ident(self.table_name)} "
-            f"ADD COLUMN {_column_ddl(self.column)};"
-        )
+        return f"ALTER TABLE {quote_ident(self.table_name)} ADD COLUMN {_column_ddl(self.column)};"
 
     def reverse_sql(self) -> str:
         return (
@@ -141,13 +138,9 @@ class AlterColumn:
         if self.old_column.unique != self.new_column.unique:
             constraint = quote_ident(f"uq_{self.table_name}_{self.new_column.name}")
             if self.new_column.unique:
-                stmts.append(
-                    f"ALTER TABLE {tbl} ADD CONSTRAINT {constraint} UNIQUE ({col});"
-                )
+                stmts.append(f"ALTER TABLE {tbl} ADD CONSTRAINT {constraint} UNIQUE ({col});")
             else:
-                stmts.append(
-                    f"ALTER TABLE {tbl} DROP CONSTRAINT IF EXISTS {constraint};"
-                )
+                stmts.append(f"ALTER TABLE {tbl} DROP CONSTRAINT IF EXISTS {constraint};")
 
         return "\n".join(stmts)
 
@@ -227,10 +220,7 @@ class AddForeignKey:
     fk: ForeignKeySpec
 
     def to_sql(self) -> str:
-        return (
-            f"ALTER TABLE {quote_ident(self.table_name)} "
-            f"ADD {_fk_constraint_ddl(self.fk)};"
-        )
+        return f"ALTER TABLE {quote_ident(self.table_name)} ADD {_fk_constraint_ddl(self.fk)};"
 
     def reverse_sql(self) -> str:
         return (

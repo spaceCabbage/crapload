@@ -68,16 +68,14 @@ class _AndPermission(BasePermission):
         self.right = right
 
     async def has_permission(self, request: Request, view: Any) -> bool:
-        return (
-            await _eval_perm(self.left.has_permission(request, view))
-            and await _eval_perm(self.right.has_permission(request, view))
+        return await _eval_perm(self.left.has_permission(request, view)) and await _eval_perm(
+            self.right.has_permission(request, view)
         )
 
     async def has_object_permission(self, request: Request, view: Any, obj: Any) -> bool:
-        return (
-            await _eval_perm(self.left.has_object_permission(request, view, obj))
-            and await _eval_perm(self.right.has_object_permission(request, view, obj))
-        )
+        return await _eval_perm(
+            self.left.has_object_permission(request, view, obj)
+        ) and await _eval_perm(self.right.has_object_permission(request, view, obj))
 
 
 class _OrPermission(BasePermission):
@@ -86,16 +84,14 @@ class _OrPermission(BasePermission):
         self.right = right
 
     async def has_permission(self, request: Request, view: Any) -> bool:
-        return (
-            await _eval_perm(self.left.has_permission(request, view))
-            or await _eval_perm(self.right.has_permission(request, view))
+        return await _eval_perm(self.left.has_permission(request, view)) or await _eval_perm(
+            self.right.has_permission(request, view)
         )
 
     async def has_object_permission(self, request: Request, view: Any, obj: Any) -> bool:
-        return (
-            await _eval_perm(self.left.has_object_permission(request, view, obj))
-            or await _eval_perm(self.right.has_object_permission(request, view, obj))
-        )
+        return await _eval_perm(
+            self.left.has_object_permission(request, view, obj)
+        ) or await _eval_perm(self.right.has_object_permission(request, view, obj))
 
 
 class _NotPermission(BasePermission):

@@ -17,9 +17,7 @@ from crapload.cbv.schema import _MISSING, EmailStr, Schema, _get_schema_fields, 
 from crapload.cbv.views import ActionView, APIView, ListCreateView, ResourceView
 from crapload.http.router import _PARAM_RE
 
-_SKIP_DOCS_PATHS = frozenset(
-    {"/api/openapi.json", "/api/openapi.json/", "/api/docs", "/api/docs/"}
-)
+_SKIP_DOCS_PATHS = frozenset({"/api/openapi.json", "/api/openapi.json/", "/api/docs", "/api/docs/"})
 
 _CONVERTER_SCHEMAS: dict[str, dict[str, Any]] = {
     "int": {"type": "integer"},
@@ -60,7 +58,9 @@ def _is_json_primitive_or_container(val: Any) -> bool:
     if isinstance(val, list):
         return all(_is_json_primitive_or_container(item) for item in val)
     if isinstance(val, dict):
-        return all(isinstance(k, str) and _is_json_primitive_or_container(v) for k, v in val.items())
+        return all(
+            isinstance(k, str) and _is_json_primitive_or_container(v) for k, v in val.items()
+        )
     return False
 
 
@@ -102,9 +102,7 @@ def _annotation_to_json_schema(
 
     if origin is typing.Union or isinstance(target, types.UnionType):
         variants = [
-            _annotation_to_json_schema(arg, schemas, seen)
-            for arg in args
-            if arg is not type(None)
+            _annotation_to_json_schema(arg, schemas, seen) for arg in args if arg is not type(None)
         ]
         if allows_none:
             variants.append({"type": "null"})
@@ -113,15 +111,11 @@ def _annotation_to_json_schema(
         return {"anyOf": variants}
 
     if origin in (list, Sequence):
-        item_schema = (
-            _annotation_to_json_schema(args[0], schemas, seen) if args else {}
-        )
+        item_schema = _annotation_to_json_schema(args[0], schemas, seen) if args else {}
         return _with_nullable({"type": "array", "items": item_schema})
 
     if origin in (dict, Mapping):
-        val_schema = (
-            _annotation_to_json_schema(args[1], schemas, seen) if len(args) == 2 else True
-        )
+        val_schema = _annotation_to_json_schema(args[1], schemas, seen) if len(args) == 2 else True
         return _with_nullable({"type": "object", "additionalProperties": val_schema})
 
     if isinstance(target, type):
@@ -276,9 +270,7 @@ def generate_openapi_spec(
     resolved_title = title or (
         f"{settings.project_name} API" if settings is not None else "Crapload API"
     )
-    resolved_version = version or (
-        str(settings.version) if settings is not None else "0.1.0"
-    )
+    resolved_version = version or (str(settings.version) if settings is not None else "0.1.0")
 
     paths: dict[str, dict[str, Any]] = {}
     schemas: dict[str, dict[str, Any]] = {}
@@ -386,9 +378,7 @@ def generate_openapi_spec(
                 op["requestBody"] = {
                     "required": True,
                     "content": {
-                        "application/json": {
-                            "schema": {"$ref": f"#/components/schemas/{ref_name}"}
-                        }
+                        "application/json": {"schema": {"$ref": f"#/components/schemas/{ref_name}"}}
                     },
                 }
 

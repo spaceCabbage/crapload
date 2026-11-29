@@ -172,25 +172,19 @@ class BulkExportImportMixin:
                     parsed = json.loads(stripped)
                 except json.JSONDecodeError as exc:
                     msg = f"Invalid JSON: {exc.msg}"
-                    row_errors.append(
-                        {"row": row_num, "error": msg, "errors": {"_row": [msg]}}
-                    )
+                    row_errors.append({"row": row_num, "error": msg, "errors": {"_row": [msg]}})
                     continue
 
                 if not isinstance(parsed, dict):
                     msg = "Expected a JSON object"
-                    row_errors.append(
-                        {"row": row_num, "error": msg, "errors": {"_row": [msg]}}
-                    )
+                    row_errors.append({"row": row_num, "error": msg, "errors": {"_row": [msg]}})
                     continue
 
                 try:
                     valid_items.append(target_schema.validate(parsed))
                 except ValidationFailedError as exc:
                     fields = exc.details.get("fields", {}) if isinstance(exc.details, dict) else {}
-                    row_errors.append(
-                        {"row": row_num, "error": exc.detail, "errors": fields}
-                    )
+                    row_errors.append({"row": row_num, "error": exc.detail, "errors": fields})
             return valid_items, row_errors
 
         if normalized_fmt == "csv":
@@ -202,18 +196,14 @@ class BulkExportImportMixin:
             for row_num, raw_row in enumerate(reader, start=1):
                 if None in raw_row:
                     msg = "Unexpected extra CSV columns"
-                    row_errors.append(
-                        {"row": row_num, "error": msg, "errors": {"_row": [msg]}}
-                    )
+                    row_errors.append({"row": row_num, "error": msg, "errors": {"_row": [msg]}})
                     continue
                 cleaned = _coerce_csv_row(raw_row, schema_fields)
                 try:
                     valid_items.append(target_schema.validate(cleaned))
                 except ValidationFailedError as exc:
                     fields = exc.details.get("fields", {}) if isinstance(exc.details, dict) else {}
-                    row_errors.append(
-                        {"row": row_num, "error": exc.detail, "errors": fields}
-                    )
+                    row_errors.append({"row": row_num, "error": exc.detail, "errors": fields})
             return valid_items, row_errors
 
         raise ValueError(f"Unsupported import format: {fmt!r}")

@@ -334,7 +334,11 @@ class MetricsRegistry:
             for family in self._families.values():
                 family.samples.clear()
                 family.hist_samples.clear()
-            for gauge_name in ("ws_active_connections", "liveview_active_actors", "jobs_queue_depth"):
+            for gauge_name in (
+                "ws_active_connections",
+                "liveview_active_actors",
+                "jobs_queue_depth",
+            ):
                 if gauge_name in self._families:
                     self._families[gauge_name].samples[()] = 0.0
 
@@ -360,7 +364,9 @@ class MetricsRegistry:
                         inf_lbl = _format_labels(key, extra=(("le", "+Inf"),))
                         lines.append(f"{family.name}_bucket{inf_lbl} {series.count}")
                         base_lbl = _format_labels(key)
-                        lines.append(f"{family.name}_sum{base_lbl} {_format_number(series.total_sum)}")
+                        lines.append(
+                            f"{family.name}_sum{base_lbl} {_format_number(series.total_sum)}"
+                        )
                         lines.append(f"{family.name}_count{base_lbl} {series.count}")
 
         return "\n".join(lines) + "\n"

@@ -89,8 +89,7 @@ class ResponseHeaders(MutableMapping[str, str]):
     def raw_items(self) -> list[tuple[bytes, bytes]]:
         """Encode header pairs as lowercase ASGI byte tuples."""
         return [
-            (name.lower().encode("latin-1"), value.encode("latin-1"))
-            for name, value in self._items
+            (name.lower().encode("latin-1"), value.encode("latin-1")) for name, value in self._items
         ]
 
 
@@ -124,11 +123,17 @@ class Response:
     def _init_content_headers(self, *, set_content_length: bool) -> None:
         if self.media_type is not None and "content-type" not in self.headers:
             ctype = self.media_type
-            if (ctype.startswith("text/") or ctype == "application/json") and "charset=" not in ctype.lower():
+            if (
+                ctype.startswith("text/") or ctype == "application/json"
+            ) and "charset=" not in ctype.lower():
                 ctype = f"{ctype}; charset={self.charset}"
             self.headers["Content-Type"] = ctype
 
-        if set_content_length and "content-length" not in self.headers and self.status_code not in {204, 304}:
+        if (
+            set_content_length
+            and "content-length" not in self.headers
+            and self.status_code not in {204, 304}
+        ):
             self.headers["Content-Length"] = str(len(self.body))
 
     def set_header(self, name: str, value: str) -> None:
@@ -156,7 +161,11 @@ class Response:
             morsel["max-age"] = max_age
         if expires is not None:
             if isinstance(expires, datetime.datetime):
-                utc_dt = expires.astimezone(datetime.UTC) if expires.tzinfo else expires.replace(tzinfo=datetime.UTC)
+                utc_dt = (
+                    expires.astimezone(datetime.UTC)
+                    if expires.tzinfo
+                    else expires.replace(tzinfo=datetime.UTC)
+                )
                 morsel["expires"] = utc_dt.strftime("%a, %d %b %Y %H:%M:%S GMT")
             else:
                 morsel["expires"] = expires

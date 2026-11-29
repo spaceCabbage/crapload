@@ -103,7 +103,9 @@ class MethodNotAllowedError(HTTPException):
         headers: dict[str, str] | None = None,
     ) -> None:
         merged_headers = dict(headers) if headers else {}
-        self.allowed_methods = sorted({m.upper() for m in allowed_methods}) if allowed_methods else []
+        self.allowed_methods = (
+            sorted({m.upper() for m in allowed_methods}) if allowed_methods else []
+        )
         if self.allowed_methods:
             merged_headers.setdefault("Allow", ", ".join(self.allowed_methods))
         super().__init__(

@@ -213,9 +213,7 @@ class ModelMeta(type):
                 pk_name = fname
 
         table_name = (
-            getattr(meta_cls, "table_name", None)
-            if meta_cls is not None
-            else None
+            getattr(meta_cls, "table_name", None) if meta_cls is not None else None
         ) or _camel_to_snake(name)
 
         raw_indexes: Sequence[Any] = (
@@ -269,7 +267,9 @@ class Model(metaclass=ModelMeta):
 
         if remaining:
             unknown = ", ".join(sorted(remaining))
-            raise TypeError(f"{self.__class__.__name__}() got unexpected keyword arguments: {unknown}")
+            raise TypeError(
+                f"{self.__class__.__name__}() got unexpected keyword arguments: {unknown}"
+            )
 
     @classmethod
     def _from_row(cls, row: dict[str, Any]) -> Self:

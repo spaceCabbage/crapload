@@ -341,11 +341,7 @@ def serialize_model(
     elif isinstance(instance, Mapping):
         raw = dict(instance)
     else:
-        raw = {
-            k: v
-            for k, v in vars(instance).items()
-            if not k.startswith("_") and not callable(v)
-        }
+        raw = {k: v for k, v in vars(instance).items() if not k.startswith("_") and not callable(v)}
 
     if fields is not None:
         field_set = set(fields)

@@ -68,9 +68,7 @@ class ModuleRegistry:
     def enabled_modules(self, settings: Settings) -> list[Module]:
         """Return all registered modules currently enabled by ``settings``."""
         return [
-            module
-            for module in self._modules.values()
-            if self.is_enabled(module.name, settings)
+            module for module in self._modules.values() if self.is_enabled(module.name, settings)
         ]
 
     def all_models(self, settings: Settings) -> list[type[Any]]:

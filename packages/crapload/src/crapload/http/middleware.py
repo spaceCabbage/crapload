@@ -159,7 +159,9 @@ class RequestLoggingMiddleware:
 class SecurityHeadersMiddleware:
     """Attach standard security headers and per-request CSP nonce."""
 
-    def __init__(self, *, permissions_policy: str = "camera=(), microphone=(), geolocation=()") -> None:
+    def __init__(
+        self, *, permissions_policy: str = "camera=(), microphone=(), geolocation=()"
+    ) -> None:
         self.permissions_policy = permissions_policy
 
     async def __call__(self, request: Request, call_next: CallNext) -> Response:
@@ -258,7 +260,9 @@ class CSRFMiddleware:
 
             try:
                 cookie_raw = unsign_value(cookie_val, secret, salt="csrf", max_age=self.max_age)
-                submitted_raw = unsign_value(submitted_val, secret, salt="csrf", max_age=self.max_age)
+                submitted_raw = unsign_value(
+                    submitted_val, secret, salt="csrf", max_age=self.max_age
+                )
             except SignatureError as exc:
                 raise ForbiddenError("Invalid or expired CSRF token", code="csrf_failed") from exc
 
@@ -386,9 +390,7 @@ class IdempotencyMiddleware:
             return await call_next(request)
 
         raw_body = await request.body()
-        fingerprint = sha256_hex(
-            f"{request.method}\n{request.path}\n".encode() + raw_body
-        )
+        fingerprint = sha256_hex(f"{request.method}\n{request.path}\n".encode() + raw_body)
         cache_key = self._cache_key(request, key)
 
         cached = await self._load_record(request, cache_key)

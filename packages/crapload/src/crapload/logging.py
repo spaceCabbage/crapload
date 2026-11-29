@@ -132,9 +132,7 @@ def setup_logging(settings: Settings) -> logging.Logger:
 
     console_handler = logging.StreamHandler(sys.stdout)
     console_handler.setLevel(level)
-    console_handler.setFormatter(
-        ColorConsoleFormatter() if settings.debug else JsonFormatter()
-    )
+    console_handler.setFormatter(ColorConsoleFormatter() if settings.debug else JsonFormatter())
     logger.addHandler(console_handler)
 
     file_handler = GzipRotatingFileHandler(

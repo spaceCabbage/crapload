@@ -2,6 +2,6 @@
 
 from __future__ import annotations
 
-from crapload.testing.client import TestClient, TestResponse
+from crapload.testing.client import TestClient, TestResponse, TestWebSocket
 
-__all__ = ["TestClient", "TestResponse"]
+__all__ = ["TestClient", "TestResponse", "TestWebSocket"]

@@ -197,6 +197,9 @@ class Settings:
     openapi_enabled: bool = False
     metrics_token: str = ""
 
+    ssr_url: str = ""
+    ssr_enabled: bool = False
+
     resend_api_key: str = ""
     default_from_email: str = "noreply@localhost"
 
@@ -284,8 +287,10 @@ class Settings:
             file_vars.update(parse_env_content(primary_env.read_text(encoding="utf-8")))
 
         environment = (
-            os.environ.get("ENVIRONMENT") or file_vars.get("ENVIRONMENT") or "development"
-        ).strip().lower()
+            (os.environ.get("ENVIRONMENT") or file_vars.get("ENVIRONMENT") or "development")
+            .strip()
+            .lower()
+        )
 
         env_specific = primary_env.parent / f".env.{environment}"
         if env_specific != primary_env and env_specific.is_file():
@@ -310,9 +315,7 @@ class Settings:
 
         debug = get_bool("DEBUG", environment == "development")
 
-        allowed_hosts = (
-            _parse_csv(merged["ALLOWED_HOSTS"]) if "ALLOWED_HOSTS" in merged else []
-        )
+        allowed_hosts = _parse_csv(merged["ALLOWED_HOSTS"]) if "ALLOWED_HOSTS" in merged else []
         trusted_origins = (
             _parse_csv(merged["TRUSTED_ORIGINS"]) if "TRUSTED_ORIGINS" in merged else []
         )
@@ -360,6 +363,8 @@ class Settings:
             throttle_rates=_parse_throttle_rates(merged),
             openapi_enabled=get_bool("OPENAPI_ENABLED", False),
             metrics_token=get_str("METRICS_TOKEN", ""),
+            ssr_url=get_str("SSR_URL", ""),
+            ssr_enabled=get_bool("SSR_ENABLED", False),
             resend_api_key=get_str("RESEND_API_KEY", ""),
             default_from_email=get_str("DEFAULT_FROM_EMAIL", "noreply@localhost"),
             s3_endpoint=get_str("S3_ENDPOINT", ""),
@@ -376,9 +381,7 @@ class Settings:
         """Fail fast on invalid environment or insecure staging/production settings."""
         if self.environment not in _VALID_ENVIRONMENTS:
             valid = ", ".join(sorted(_VALID_ENVIRONMENTS))
-            raise ConfigError(
-                f"Invalid ENVIRONMENT {self.environment!r}; expected one of: {valid}"
-            )
+            raise ConfigError(f"Invalid ENVIRONMENT {self.environment!r}; expected one of: {valid}")
 
         if self.environment in {"staging", "production"}:
             key = self.secret_key.strip()

@@ -12,7 +12,12 @@ from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from crapload.config import Settings
-from crapload.http.exceptions import ForbiddenError, NotFoundError, UnauthorizedError
+from crapload.http.exceptions import (
+    BadRequestError,
+    ForbiddenError,
+    NotFoundError,
+    UnauthorizedError,
+)
 from crapload.http.metrics import MetricsMiddleware, MetricsRegistry
 from crapload.http.middleware import (
     AllowedHostsMiddleware,
@@ -30,18 +35,26 @@ from crapload.http.router import Router
 from crapload.logging import get_logger, setup_logging
 from crapload.orm.queryset import set_default_db
 from crapload.signals import request_finished, request_started
+from crapload.utils.ulid import generate_ulid
 
 if TYPE_CHECKING:
     from crapload.db.pool import DatabasePool
+    from crapload.live.view import LiveRegistry, LiveView
     from crapload.modules import ModuleRegistry
     from crapload.redis import RedisClient
+    from crapload.wire.rpc import RPCDispatcher
+    from crapload.ws.connection import WebSocket
+    from crapload.ws.hub import ChannelHub
+    from crapload.ws.presence import PresenceTracker
 
 type Send = Callable[[dict[str, Any]], Awaitable[None]]
 
 _logger = get_logger("app")
 
 
-def _invoke_handler_accepts(handler: Callable[..., Any], param_names: set[str]) -> tuple[bool, set[str]]:
+def _invoke_handler_accepts(
+    handler: Callable[..., Any], param_names: set[str]
+) -> tuple[bool, set[str]]:
     if not param_names:
         return False, set()
     try:
@@ -54,10 +67,14 @@ def _invoke_handler_accepts(handler: Callable[..., Any], param_names: set[str]) 
     for name, param in sig.parameters.items():
         if param.kind == inspect.Parameter.VAR_KEYWORD:
             has_var_kw = True
-        elif param.kind in (
-            inspect.Parameter.POSITIONAL_OR_KEYWORD,
-            inspect.Parameter.KEYWORD_ONLY,
-        ) and name in param_names:
+        elif (
+            param.kind
+            in (
+                inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                inspect.Parameter.KEYWORD_ONLY,
+            )
+            and name in param_names
+        ):
             accepted.add(name)
     return has_var_kw, accepted
 
@@ -75,13 +92,29 @@ class CraploadApp:
         modules: ModuleRegistry | None = None,
         middleware: Sequence[Middleware] | None = None,
         metrics: MetricsRegistry | None = None,
+        ws_hub: ChannelHub | None = None,
+        presence: PresenceTracker | None = None,
+        live_registry: LiveRegistry | None = None,
+        rpc_dispatcher: RPCDispatcher | None = None,
     ) -> None:
+        from crapload.live.view import LiveRegistry
+        from crapload.wire.rpc import RPCDispatcher
+        from crapload.ws.hub import ChannelHub
+        from crapload.ws.presence import PresenceTracker
+
         self.settings = settings or Settings()
         self.router = router or Router()
         self.db = db
         self.redis = redis
         self.modules = modules
         self.metrics = metrics or MetricsRegistry()
+        self.ws_hub = ws_hub or ChannelHub(metrics=self.metrics)
+        self.presence = presence or PresenceTracker(self.ws_hub)
+        self.live_registry = live_registry or LiveRegistry()
+        self.rpc_dispatcher = rpc_dispatcher or RPCDispatcher(self)
+
+        for live_name, live_cls in getattr(self.router, "live_views", {}).items():
+            self.live_registry.register(live_name, live_cls)
 
         if middleware is None:
             self.middleware: list[Middleware] = [
@@ -102,20 +135,34 @@ class CraploadApp:
 
         self._register_builtin_routes()
 
+    def add_live_view(self, name: str, view_cls: type[LiveView]) -> None:
+        """Register a ``LiveView`` class on this application."""
+        self.live_registry.register(name, view_cls)
+
     def _register_builtin_routes(self) -> None:
         existing_paths = {r.pattern for r in self.router.routes}
         if "/api/ping" not in existing_paths:
             self.router.path("/api/ping", self._ping_handler, name="crapload:ping", methods=["GET"])
         if "/api/ping/" not in existing_paths:
-            self.router.path("/api/ping/", self._ping_handler, name="crapload:ping_slash", methods=["GET"])
+            self.router.path(
+                "/api/ping/", self._ping_handler, name="crapload:ping_slash", methods=["GET"]
+            )
         if "/api/health" not in existing_paths:
-            self.router.path("/api/health", self._health_handler, name="crapload:health", methods=["GET"])
+            self.router.path(
+                "/api/health", self._health_handler, name="crapload:health", methods=["GET"]
+            )
         if "/api/health/" not in existing_paths:
-            self.router.path("/api/health/", self._health_handler, name="crapload:health_slash", methods=["GET"])
+            self.router.path(
+                "/api/health/", self._health_handler, name="crapload:health_slash", methods=["GET"]
+            )
         if "/metrics" not in existing_paths:
-            self.router.path("/metrics", self._metrics_handler, name="crapload:metrics", methods=["GET"])
+            self.router.path(
+                "/metrics", self._metrics_handler, name="crapload:metrics", methods=["GET"]
+            )
         if "/metrics/" not in existing_paths:
-            self.router.path("/metrics/", self._metrics_handler, name="crapload:metrics_slash", methods=["GET"])
+            self.router.path(
+                "/metrics/", self._metrics_handler, name="crapload:metrics_slash", methods=["GET"]
+            )
         if "/api/openapi.json" not in existing_paths:
             self.router.path(
                 "/api/openapi.json",
@@ -133,7 +180,17 @@ class CraploadApp:
         if "/api/docs" not in existing_paths:
             self.router.path("/api/docs", self._docs_handler, name="crapload:docs", methods=["GET"])
         if "/api/docs/" not in existing_paths:
-            self.router.path("/api/docs/", self._docs_handler, name="crapload:docs_slash", methods=["GET"])
+            self.router.path(
+                "/api/docs/", self._docs_handler, name="crapload:docs_slash", methods=["GET"]
+            )
+        if "/_crapload/rpc" not in existing_paths:
+            self.router.path(
+                "/_crapload/rpc", self._rpc_handler, name="crapload:rpc", methods=["POST"]
+            )
+        if "/_crapload/rpc/" not in existing_paths:
+            self.router.path(
+                "/_crapload/rpc/", self._rpc_handler, name="crapload:rpc_slash", methods=["POST"]
+            )
 
     async def _ping_handler(self, request: Request) -> Response:
         if self.db is not None:
@@ -163,9 +220,15 @@ class CraploadApp:
         else:
             checks["redis"] = {"status": "unconfigured"}
 
-        disk_target = self.settings.data_dir if self.settings.data_dir.exists() else self.settings.base_dir
+        disk_target = (
+            self.settings.data_dir if self.settings.data_dir.exists() else self.settings.base_dir
+        )
         if not disk_target.exists():
-            disk_target = self.settings.base_dir.parent if self.settings.base_dir.parent.exists() else disk_target
+            disk_target = (
+                self.settings.base_dir.parent
+                if self.settings.base_dir.parent.exists()
+                else disk_target
+            )
         try:
             usage = shutil.disk_usage(disk_target)
             used_pct = round((usage.used / usage.total) * 100, 2) if usage.total > 0 else 0.0
@@ -209,8 +272,7 @@ class CraploadApp:
             user is not None
             and bool(getattr(user, "is_active", True))
             and (
-                bool(getattr(user, "is_staff", False))
-                or bool(getattr(user, "is_superuser", False))
+                bool(getattr(user, "is_staff", False)) or bool(getattr(user, "is_superuser", False))
             )
         ):
             return
@@ -269,6 +331,40 @@ class CraploadApp:
         )
         return HTMLResponse(html_body)
 
+    async def _rpc_handler(self, request: Request) -> Response:
+        app = request.app or self
+        body = await request.json()
+        if isinstance(body, list):
+            results = []
+            for item in body:
+                if not isinstance(item, dict):
+                    raise BadRequestError("Each batch RPC entry must be a JSON object")
+                results.append(
+                    await app.rpc_dispatcher.dispatch(
+                        item,
+                        app=app,
+                        user=request.user,
+                        session=request.session,
+                        base_headers=request.headers,
+                        scope=request.scope,
+                    )
+                )
+            return JSONResponse(results)
+
+        if not isinstance(body, dict):
+            raise BadRequestError("RPC payload must be a JSON object or array")
+
+        result = await app.rpc_dispatcher.dispatch(
+            body,
+            app=app,
+            user=request.user,
+            session=request.session,
+            base_headers=request.headers,
+            scope=request.scope,
+        )
+        status = 200 if result.get("ok") else int(result.get("status", 400))
+        return JSONResponse(result, status_code=status)
+
     async def _dispatch(self, request: Request) -> Response:
         route, path_params = self.router.match(request.method, request.path)
         request.state["route_pattern"] = route.pattern
@@ -292,7 +388,9 @@ class CraploadApp:
             return JSONResponse(result)
         if isinstance(result, str):
             return HTMLResponse(result)
-        raise TypeError(f"Route handler {route.handler!r} returned unsupported type {type(result).__name__}")
+        raise TypeError(
+            f"Route handler {route.handler!r} returned unsupported type {type(result).__name__}"
+        )
 
     def _build_pipeline(self) -> CallNext:
         handler: CallNext = self._dispatch
@@ -317,6 +415,7 @@ class CraploadApp:
 
     async def shutdown(self) -> None:
         """Run application shutdown lifecycle hooks."""
+        await self.ws_hub.close()
         if self.modules is not None:
             for mod in reversed(self.modules.enabled_modules(self.settings)):
                 await mod.on_shutdown(self)
@@ -325,6 +424,242 @@ class CraploadApp:
         if self.db is not None:
             await self.db.close()
             set_default_db(None)
+
+    async def _resolve_ws_auth(self, ws: WebSocket) -> None:
+        custom_middlewares = [
+            mw
+            for mw in self.middleware
+            if not isinstance(
+                mw,
+                (
+                    RequestLoggingMiddleware,
+                    MetricsMiddleware,
+                    ExceptionMiddleware,
+                    AllowedHostsMiddleware,
+                    SecurityHeadersMiddleware,
+                    CSRFMiddleware,
+                    IdempotencyMiddleware,
+                ),
+            )
+        ]
+        if not custom_middlewares:
+            return
+
+        probe_scope: dict[str, Any] = {
+            "type": "http",
+            "method": "GET",
+            "scheme": "https" if ws.scheme == "wss" else "http",
+            "path": ws.path,
+            "query_string": ws.query_string,
+            "headers": ws.scope.get("headers", ()),
+            "client": ws.scope.get("client", ("127.0.0.1", 0)),
+            "server": ws.scope.get("server", ("localhost", 80)),
+        }
+
+        async def _empty_receive() -> dict[str, Any]:
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        probe_req = Request(probe_scope, _empty_receive)
+        probe_req.app = self
+        probe_req.user = ws.user
+        probe_req.session = ws.session
+
+        async def _noop_next(req: Request) -> Response:
+            return Response(status_code=200)
+
+        pipeline: CallNext = _noop_next
+        for mw in reversed(custom_middlewares):
+            pipeline = partial(self._wrap_middleware, mw, pipeline)
+
+        try:
+            await pipeline(probe_req)
+        except Exception:
+            return
+        ws.user = probe_req.user
+        ws.session = probe_req.session
+
+    async def _handle_websocket(self, scope: Scope, receive: Receive, send: Send) -> None:
+        from crapload.live.view import LiveActor
+        from crapload.ws.connection import (
+            WebSocket,
+            WebSocketDisconnect,
+            validate_websocket_host,
+            validate_websocket_origin,
+        )
+
+        ws = WebSocket(scope, receive, send)
+        ws.app = self
+
+        if ws.path not in {"/ws", "/ws/"}:
+            await ws.close(code=1008, reason="Unknown WebSocket endpoint")
+            return
+
+        if not validate_websocket_host(ws, self.settings):
+            await ws.close(code=1008, reason="Invalid Host header")
+            return
+
+        if not validate_websocket_origin(ws, self.settings):
+            await ws.close(code=1008, reason="Origin not allowed")
+            return
+
+        await self._resolve_ws_auth(ws)
+        try:
+            await ws.accept()
+        except WebSocketDisconnect:
+            return
+
+        await self.ws_hub.connect(ws)
+        live_actors: dict[str, LiveActor] = {}
+        presence_members: set[tuple[str, str]] = set()
+
+        try:
+            while True:
+                try:
+                    msg = await ws.receive_json()
+                except WebSocketDisconnect:
+                    break
+                except (ValueError, TypeError):
+                    await ws.send_json({"type": "error", "error": "Invalid JSON frame"})
+                    continue
+
+                if not isinstance(msg, dict):
+                    await ws.send_json(
+                        {"type": "error", "error": "WebSocket frame must be a JSON object"}
+                    )
+                    continue
+
+                frame_type = str(msg.get("type") or "")
+
+                if frame_type == "ping":
+                    pong: dict[str, Any] = {"type": "pong"}
+                    if "ts" in msg:
+                        pong["ts"] = msg["ts"]
+                    await ws.send_json(pong)
+
+                elif frame_type == "sub":
+                    channel = str(msg.get("channel") or "").strip()
+                    if channel:
+                        await self.ws_hub.subscribe(channel, ws)
+                        if "id" in msg or msg.get("ack"):
+                            await ws.send_json(
+                                {"type": "sub:ok", "id": msg.get("id"), "channel": channel}
+                            )
+
+                elif frame_type == "unsub":
+                    channel = str(msg.get("channel") or "").strip()
+                    if channel:
+                        await self.ws_hub.unsubscribe(channel, ws)
+                        if "id" in msg or msg.get("ack"):
+                            await ws.send_json(
+                                {"type": "unsub:ok", "id": msg.get("id"), "channel": channel}
+                            )
+
+                elif frame_type == "rpc":
+                    result = await self.rpc_dispatcher.dispatch(
+                        msg,
+                        app=self,
+                        user=ws.user,
+                        session=ws.session,
+                        base_headers=ws.headers,
+                        scope=ws.scope,
+                    )
+                    await ws.send_json({"type": "rpc:result", **result})
+
+                elif frame_type == "presence:join":
+                    channel = str(msg.get("channel") or "").strip()
+                    if channel:
+                        client_id = str(msg.get("client_id") or ws.client_id)
+                        meta = msg.get("meta") if isinstance(msg.get("meta"), dict) else {}
+                        await self.ws_hub.subscribe(channel, ws)
+                        presence_members.add((channel, client_id))
+                        await self.presence.join(channel, client_id, meta)
+
+                elif frame_type == "presence:update":
+                    channel = str(msg.get("channel") or "").strip()
+                    if channel:
+                        client_id = str(msg.get("client_id") or ws.client_id)
+                        meta = msg.get("meta") if isinstance(msg.get("meta"), dict) else {}
+                        await self.presence.update(channel, client_id, meta)
+
+                elif frame_type == "presence:leave":
+                    channel = str(msg.get("channel") or "").strip()
+                    if channel:
+                        client_id = str(msg.get("client_id") or ws.client_id)
+                        presence_members.discard((channel, client_id))
+                        await self.presence.leave(channel, client_id)
+
+                elif frame_type == "live:mount":
+                    name = str(msg.get("name") or msg.get("view") or "").strip()
+                    view_id = str(msg.get("view_id") or msg.get("id") or generate_ulid())
+                    params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
+                    view_cls = self.live_registry.get(name)
+                    if view_cls is None:
+                        await ws.send_json(
+                            {
+                                "type": "live:error",
+                                "view_id": view_id,
+                                "code": "not_found",
+                                "error": f"Unknown LiveView: {name}",
+                                "status": 404,
+                            }
+                        )
+                        continue
+                    existing = live_actors.pop(view_id, None)
+                    if existing is not None:
+                        await existing.stop()
+                    actor = LiveActor(
+                        view_cls,
+                        ws,
+                        view_id=view_id,
+                        view_name=name,
+                        app=self,
+                        metrics=self.metrics,
+                    )
+                    started = await actor.start(params)
+                    if started:
+                        live_actors[view_id] = actor
+
+                elif frame_type == "live:event":
+                    view_id = str(msg.get("view_id") or msg.get("id") or "")
+                    event = str(msg.get("event") or "")
+                    payload = msg.get("payload") if isinstance(msg.get("payload"), dict) else {}
+                    actor = live_actors.get(view_id)
+                    if actor is None:
+                        await ws.send_json(
+                            {
+                                "type": "live:error",
+                                "view_id": view_id,
+                                "code": "not_found",
+                                "error": f"LiveView {view_id!r} is not mounted",
+                                "status": 404,
+                            }
+                        )
+                        continue
+                    await actor.send_event(event, payload)
+
+                elif frame_type == "live:unmount":
+                    view_id = str(msg.get("view_id") or msg.get("id") or "")
+                    actor = live_actors.pop(view_id, None)
+                    if actor is not None:
+                        await actor.stop()
+
+                else:
+                    await ws.send_json(
+                        {
+                            "type": "error",
+                            "error": f"Unsupported WebSocket frame type: {frame_type!r}",
+                        }
+                    )
+        finally:
+            for actor in list(live_actors.values()):
+                await actor.stop()
+            live_actors.clear()
+            for channel, client_id in list(presence_members):
+                await self.presence.leave(channel, client_id)
+            presence_members.clear()
+            await self.ws_hub.disconnect(ws)
+            if not ws.closed:
+                await ws.close()
 
     async def _handle_lifespan(self, receive: Receive, send: Send) -> None:
         while True:
@@ -352,6 +687,9 @@ class CraploadApp:
         scope_type = scope.get("type")
         if scope_type == "lifespan":
             await self._handle_lifespan(receive, send)
+            return
+        if scope_type == "websocket":
+            await self._handle_websocket(scope, receive, send)
             return
 
         if scope_type != "http":

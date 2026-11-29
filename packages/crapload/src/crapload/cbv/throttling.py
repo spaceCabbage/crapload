@@ -79,7 +79,9 @@ class InMemoryThrottleStore:
                     limit=limit,
                 )
 
-            reset_after = max(1.0, (bucket[0] + window_seconds) - now) if bucket else float(window_seconds)
+            reset_after = (
+                max(1.0, (bucket[0] + window_seconds) - now) if bucket else float(window_seconds)
+            )
             return RateLimitResult(
                 allowed=False,
                 remaining=0,

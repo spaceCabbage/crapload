@@ -80,7 +80,9 @@ class User(BaseModel):
         if not self.pk:
             self._group_cache: set[str] = set()
             return self._group_cache
-        memberships = await UserGroup.objects.filter(user=self.pk).select_related("group").all(db=db)
+        memberships = (
+            await UserGroup.objects.filter(user=self.pk).select_related("group").all(db=db)
+        )
         groups = {m.group.name for m in memberships if m.group is not None}
         self._group_cache = groups
         return groups
@@ -92,7 +94,11 @@ class User(BaseModel):
             return self._perm_cache
 
         perms: set[str] = set()
-        direct = await UserPermission.objects.filter(user=self.pk).select_related("permission").all(db=db)
+        direct = (
+            await UserPermission.objects.filter(user=self.pk)
+            .select_related("permission")
+            .all(db=db)
+        )
         for up in direct:
             if up.permission is not None:
                 perms.add(up.permission.codename)

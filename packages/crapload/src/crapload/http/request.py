@@ -75,7 +75,9 @@ class Request:
         self.method: str = str(scope.get("method", "GET")).upper()
         self.path: str = str(scope.get("path", "/"))
         raw_path = scope.get("raw_path")
-        self.raw_path: bytes = bytes(raw_path) if raw_path is not None else self.path.encode("utf-8")
+        self.raw_path: bytes = (
+            bytes(raw_path) if raw_path is not None else self.path.encode("utf-8")
+        )
         self.query_string: bytes = bytes(scope.get("query_string", b""))
         self.scheme: str = str(scope.get("scheme", "http"))
 
@@ -146,8 +148,7 @@ class Request:
             host_name = str(server[0])
             port = server[1] if len(server) > 1 else None
             if port and not (
-                (self.scheme == "http" and port == 80)
-                or (self.scheme == "https" and port == 443)
+                (self.scheme == "http" and port == 80) or (self.scheme == "https" and port == 443)
             ):
                 return f"{host_name}:{port}"
             return host_name

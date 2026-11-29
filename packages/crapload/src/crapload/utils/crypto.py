@@ -105,9 +105,7 @@ def sign_value(value: str, secret: str, salt: str = "default") -> str:
     timestamp = int(time.time())
     payload = f"{encoded_value}.{timestamp}"
     key = _derive_signing_key(secret, salt)
-    signature = _b64url_encode(
-        hmac.new(key, payload.encode("ascii"), hashlib.sha256).digest()
-    )
+    signature = _b64url_encode(hmac.new(key, payload.encode("ascii"), hashlib.sha256).digest())
     return f"{payload}.{signature}"
 
 
@@ -129,9 +127,7 @@ def unsign_value(
 
     payload = f"{encoded_value}.{ts_str}"
     key = _derive_signing_key(secret, salt)
-    expected_sig = _b64url_encode(
-        hmac.new(key, payload.encode("ascii"), hashlib.sha256).digest()
-    )
+    expected_sig = _b64url_encode(hmac.new(key, payload.encode("ascii"), hashlib.sha256).digest())
     if not hmac.compare_digest(provided_sig, expected_sig):
         raise SignatureError("Invalid signature")
 

@@ -10,7 +10,9 @@ from typing import Any
 from crapload.http.exceptions import MethodNotAllowedError, NotFoundError
 
 _DEFAULT_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
-_PARAM_RE = re.compile(r"<(?:(?P<converter>[a-zA-Z_][a-zA-Z0-9_]*):)?(?P<name>[a-zA-Z_][a-zA-Z0-9_]*)>")
+_PARAM_RE = re.compile(
+    r"<(?:(?P<converter>[a-zA-Z_][a-zA-Z0-9_]*):)?(?P<name>[a-zA-Z_][a-zA-Z0-9_]*)>"
+)
 
 _CONVERTERS: dict[str, tuple[str, Callable[[str], Any]]] = {
     "str": (r"[^/]+", str),
@@ -97,7 +99,9 @@ class Route:
         def _replace(match: re.Match[str]) -> str:
             pname = match.group("name")
             if pname not in remaining:
-                raise KeyError(f"Missing route parameter {pname!r} for route {self.name or self.pattern!r}")
+                raise KeyError(
+                    f"Missing route parameter {pname!r} for route {self.name or self.pattern!r}"
+                )
             val = str(remaining.pop(pname))
             if not self.param_validators[pname].match(val):
                 raise ValueError(
@@ -108,7 +112,9 @@ class Route:
         url = _PARAM_RE.sub(_replace, self.pattern)
         if remaining:
             extra = ", ".join(sorted(remaining))
-            raise ValueError(f"Unexpected route parameters for {self.name or self.pattern!r}: {extra}")
+            raise ValueError(
+                f"Unexpected route parameters for {self.name or self.pattern!r}: {extra}"
+            )
         return url
 
 
@@ -187,6 +193,7 @@ class Router:
     def __init__(self, routes: Iterable[Route | Sequence[Route]] | None = None) -> None:
         self.routes: list[Route] = []
         self._named: dict[str, Route] = {}
+        self.live_views: dict[str, Any] = {}
         if routes is not None:
             for item in routes:
                 if isinstance(item, Route):
@@ -221,6 +228,13 @@ class Router:
     ) -> Route:
         """Create and register a ``Route`` on this router."""
         return self.add(path(route, handler, name=name, methods=methods))
+
+    def add_live_view(self, name: str, view_cls: Any) -> None:
+        """Register a ``LiveView`` class under ``name`` on this router."""
+        cleaned = name.strip()
+        if not cleaned:
+            raise ValueError("LiveView name cannot be empty")
+        self.live_views[cleaned] = view_cls
 
     def include(
         self,

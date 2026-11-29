@@ -87,7 +87,9 @@ class APIView:
         )
 
     @classmethod
-    def as_view(cls, name: str | None = None, **initkwargs: Any) -> Callable[..., Awaitable[Response]]:
+    def as_view(
+        cls, name: str | None = None, **initkwargs: Any
+    ) -> Callable[..., Awaitable[Response]]:
         """Compile this CBV into an async route handler callable."""
         for key in initkwargs:
             if key in cls.http_method_names:
@@ -95,9 +97,7 @@ class APIView:
                     f"Method name {key!r} cannot be passed as an initkwarg to {cls.__name__}.as_view()"
                 )
             if not hasattr(cls, key):
-                raise TypeError(
-                    f"{cls.__name__}() received an invalid keyword {key!r}"
-                )
+                raise TypeError(f"{cls.__name__}() received an invalid keyword {key!r}")
 
         async def view(request: Request, **kwargs: Any) -> Response:
             instance = cls(**initkwargs)
@@ -139,6 +139,24 @@ class GenericAPIView(APIView):
     lookup_field: str = "id"
     lookup_url_kwarg: str | None = None
     page_size: int = 20
+    invalidate_channels: Sequence[str] = ()
+
+    def get_invalidate_channels(self) -> Sequence[str]:
+        """Return channel/tag names invalidated on mutations for this view."""
+        return self.invalidate_channels
+
+    async def _emit_invalidation(self, *, force: bool = False) -> None:
+        if getattr(self, "_did_invalidate", False) and not force:
+            return
+        channels = tuple(str(ch) for ch in self.get_invalidate_channels() if str(ch))
+        if not channels:
+            return
+        self._did_invalidate = True
+        app = getattr(self.request, "app", None) if self.request is not None else None
+        hub = getattr(app, "ws_hub", None) if app is not None else None
+        from crapload.wire.rpc import invalidate_tags
+
+        await invalidate_tags(*channels, hub=hub)
 
     def get_queryset(self, request: Request) -> QuerySet[Any]:
         """Return the base QuerySet for this view."""
@@ -187,19 +205,22 @@ class GenericAPIView(APIView):
     async def perform_create(self, data: dict[str, Any]) -> Any:
         """Persist a newly created model instance."""
         model_cls = self.model or self.get_queryset(self.request)._model  # type: ignore[arg-type]
-        return await model_cls.objects.create(**data)
+        obj = await model_cls.objects.create(**data)
+        await self._emit_invalidation()
+        return obj
 
     async def perform_update(self, obj: Any, data: dict[str, Any]) -> Any:
         """Apply validated fields to ``obj`` and save it."""
         for key, value in data.items():
             setattr(obj, key, value)
         await obj.save()
+        await self._emit_invalidation()
         return obj
 
     async def perform_destroy(self, obj: Any) -> None:
         """Delete ``obj`` from the database."""
         await obj.delete()
-
+        await self._emit_invalidation()
 
     async def _paginated_response(self, request: Request) -> JSONResponse:
         try:
@@ -235,6 +256,7 @@ class ListCreateView(GenericAPIView):
         """Create a new resource instance."""
         data = await self.parse_input(request, partial=False)
         obj = await self.perform_create(data)
+        await self._emit_invalidation()
         return JSONResponse(self.serialize(obj), status_code=201)
 
 
@@ -251,6 +273,7 @@ class RetrieveUpdateDestroyView(GenericAPIView):
         obj = await self.get_object(request)
         data = await self.parse_input(request, partial=False)
         updated = await self.perform_update(obj, data)
+        await self._emit_invalidation()
         return JSONResponse(self.serialize(updated))
 
     async def patch(self, request: Request, **kwargs: Any) -> Response:
@@ -258,12 +281,14 @@ class RetrieveUpdateDestroyView(GenericAPIView):
         obj = await self.get_object(request)
         data = await self.parse_input(request, partial=True)
         updated = await self.perform_update(obj, data)
+        await self._emit_invalidation()
         return JSONResponse(self.serialize(updated))
 
     async def delete(self, request: Request, **kwargs: Any) -> Response:
         """Delete a resource instance."""
         obj = await self.get_object(request)
         await self.perform_destroy(obj)
+        await self._emit_invalidation()
         return Response(status_code=204)
 
 
@@ -278,6 +303,7 @@ class ResourceView(GenericAPIView):
         """Create a new resource instance."""
         data = await self.parse_input(request, partial=False)
         obj = await self.perform_create(data)
+        await self._emit_invalidation()
         return JSONResponse(self.serialize(obj), status_code=201)
 
     async def retrieve(self, request: Request, **kwargs: Any) -> Response:
@@ -290,6 +316,7 @@ class ResourceView(GenericAPIView):
         obj = await self.get_object(request)
         data = await self.parse_input(request, partial=False)
         updated = await self.perform_update(obj, data)
+        await self._emit_invalidation()
         return JSONResponse(self.serialize(updated))
 
     async def partial_update(self, request: Request, **kwargs: Any) -> Response:
@@ -297,12 +324,14 @@ class ResourceView(GenericAPIView):
         obj = await self.get_object(request)
         data = await self.parse_input(request, partial=True)
         updated = await self.perform_update(obj, data)
+        await self._emit_invalidation()
         return JSONResponse(self.serialize(updated))
 
     async def destroy(self, request: Request, **kwargs: Any) -> Response:
         """Delete a single resource instance."""
         obj = await self.get_object(request)
         await self.perform_destroy(obj)
+        await self._emit_invalidation()
         return Response(status_code=204)
 
     async def get(self, request: Request, **kwargs: Any) -> Response:
@@ -312,7 +341,9 @@ class ResourceView(GenericAPIView):
 
     async def post(self, request: Request, **kwargs: Any) -> Response:
         if self._lookup_value(request, **kwargs) is not None:
-            raise MethodNotAllowedError(allowed_methods=["GET", "PUT", "PATCH", "DELETE", "OPTIONS"])
+            raise MethodNotAllowedError(
+                allowed_methods=["GET", "PUT", "PATCH", "DELETE", "OPTIONS"]
+            )
         return await self.create(request, **kwargs)
 
     async def put(self, request: Request, **kwargs: Any) -> Response:
@@ -346,11 +377,7 @@ class ActionView(APIView):
             payload: Any = {}
         else:
             data = await request.json()
-            payload = (
-                self.input_schema.validate(data)
-                if self.input_schema is not None
-                else data
-            )
+            payload = self.input_schema.validate(data) if self.input_schema is not None else data
 
         result = self.action(request, payload)
         if inspect.isawaitable(result):

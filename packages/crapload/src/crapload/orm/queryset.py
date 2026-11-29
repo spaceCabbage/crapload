@@ -248,9 +248,7 @@ class QuerySet[T: "Model"]:
         for rel in relations:
             field = self._model._meta.fields.get(rel)
             if not isinstance(field, ForeignKey):
-                raise ValueError(
-                    f"{rel!r} is not a ForeignKey on {self._model.__name__}"
-                )
+                raise ValueError(f"{rel!r} is not a ForeignKey on {self._model.__name__}")
         merged = tuple(dict.fromkeys((*self._select_related, *relations)))
         return self._clone(select_related=merged)
 
@@ -630,9 +628,7 @@ class QuerySet[T: "Model"]:
         if not items:
             raise DoesNotExist(f"{self._model.__name__} matching query does not exist")
         if len(items) > 1:
-            raise MultipleObjectsReturned(
-                f"get() returned more than one {self._model.__name__}"
-            )
+            raise MultipleObjectsReturned(f"get() returned more than one {self._model.__name__}")
         return items[0]
 
     async def count(self, db: DatabasePool | None = None) -> int:
