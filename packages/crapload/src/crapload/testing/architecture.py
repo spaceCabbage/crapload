@@ -35,15 +35,18 @@ _FORBIDDEN_LAYER_IMPORTS: dict[str, frozenset[str]] = {
         {"utils", "config", "logging", "signals", "modules", "db", "redis", "orm", "http", "cbv"}
     ),
     "utils": frozenset(
-        {"config", "logging", "signals", "modules", "db", "redis", "orm", "http", "cbv"}
+        {"config", "logging", "signals", "modules", "db", "redis", "orm", "http", "cbv", "swarm"}
     ),
-    "config": frozenset({"logging", "signals", "modules", "db", "redis", "orm", "http", "cbv"}),
-    "logging": frozenset({"db", "redis", "orm", "http", "cbv"}),
-    "signals": frozenset({"db", "redis", "orm", "http", "cbv"}),
-    "modules": frozenset({"orm", "http", "cbv"}),
-    "db": frozenset({"orm", "migrate", "rbac", "http", "cbv", "admin", "billing"}),
-    "redis": frozenset({"orm", "migrate", "rbac", "http", "cbv", "admin", "billing"}),
-    "orm": frozenset({"migrate", "rbac", "http", "cbv", "admin", "billing"}),
+    "config": frozenset(
+        {"logging", "signals", "modules", "db", "redis", "orm", "http", "cbv", "swarm"}
+    ),
+    "logging": frozenset({"db", "redis", "orm", "http", "cbv", "swarm"}),
+    "signals": frozenset({"db", "redis", "orm", "http", "cbv", "swarm"}),
+    "modules": frozenset({"orm", "http", "cbv", "swarm"}),
+    "db": frozenset({"orm", "migrate", "rbac", "http", "cbv", "admin", "billing", "swarm"}),
+    "redis": frozenset({"orm", "migrate", "rbac", "http", "cbv", "admin", "billing", "swarm"}),
+    "orm": frozenset({"migrate", "rbac", "http", "cbv", "admin", "billing", "swarm"}),
+    "swarm": frozenset({"orm", "migrate", "rbac", "http", "cbv", "admin", "billing"}),
 }
 
 _PRIVATE_SLICE_SUBMODULES: frozenset[str] = frozenset({"views", "routes", "admin", "models"})

@@ -373,6 +373,11 @@ class RedisClient:
             return int(await self.execute(*args))
         return int(await self.execute("HSET", key, mapping_or_field, value))
 
+    async def hdel(self, key: str, *fields: str) -> int:
+        if not fields:
+            return 0
+        return int(await self.execute("HDEL", key, *fields))
+
     async def hgetall(self, key: str) -> dict[str, str]:
         res = await self.execute("HGETALL", key)
         if not res:

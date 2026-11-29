@@ -328,6 +328,122 @@ class DockerRunner:
             return res.stdout
         return [_parse_log_line(line) for line in res.stdout.splitlines() if line.strip()]
 
+    def _resolve_stack_file(self, stack_file: Path | str | None) -> Path | None:
+        if stack_file is not None:
+            return Path(stack_file).resolve()
+        for candidate in ("docker-stack.yml", "docker-stack.yaml"):
+            path = self.project_dir / candidate
+            if path.is_file():
+                return path
+        return None
+
+    def stack_deploy(
+        self,
+        *,
+        stack_name: str | None = None,
+        stack_file: Path | str | None = None,
+        dev: bool = False,
+        env: str | None = None,
+        ts: bool = False,
+    ) -> ComposeCommandResult:
+        """Deploy or update a Docker Swarm stack via ``docker stack deploy``."""
+        settings = self.load_settings(env=env)
+        resolved_stack = self._resolve_stack_file(stack_file)
+        if resolved_stack is None:
+            raise DockerError("No docker-stack.yml found in project directory.")
+        name = stack_name or settings.stack_name or settings.project_name
+        cmd = [self.docker_bin, "stack", "deploy", "-c", str(resolved_stack)]
+        if dev:
+            dev_file = resolved_stack.parent / "docker-stack.dev.yml"
+            if dev_file.is_file():
+                cmd.extend(["-c", str(dev_file)])
+        cmd.extend(["--with-registry-auth", name])
+        try:
+            completed = subprocess.run(
+                cmd,
+                cwd=self.project_dir,
+                env=self.build_env(env=env, ts=ts),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        except OSError as exc:
+            raise DockerError(f"Docker binary not found: {self.docker_bin}") from exc
+        result = ComposeCommandResult(
+            args=cmd,
+            returncode=completed.returncode,
+            stdout=completed.stdout or "",
+            stderr=completed.stderr or "",
+        )
+        if result.returncode != 0:
+            detail = (result.stderr or result.stdout).strip()
+            raise DockerError(f"Command failed ({result.returncode}): {' '.join(cmd)}\n{detail}")
+        return result
+
+    def stack_rm(
+        self,
+        *,
+        stack_name: str | None = None,
+        env: str | None = None,
+    ) -> ComposeCommandResult:
+        """Remove a deployed Docker Swarm stack."""
+        settings = self.load_settings(env=env)
+        name = stack_name or settings.stack_name or settings.project_name
+        cmd = [self.docker_bin, "stack", "rm", name]
+        try:
+            completed = subprocess.run(
+                cmd,
+                cwd=self.project_dir,
+                env=self.build_env(env=env),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        except OSError as exc:
+            raise DockerError(f"Docker binary not found: {self.docker_bin}") from exc
+        return ComposeCommandResult(
+            args=cmd,
+            returncode=completed.returncode,
+            stdout=completed.stdout or "",
+            stderr=completed.stderr or "",
+        )
+
+    def stack_services(
+        self,
+        *,
+        stack_name: str | None = None,
+        env: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """List services in a Docker Swarm stack via JSON lines."""
+        settings = self.load_settings(env=env)
+        name = stack_name or settings.stack_name or settings.project_name
+        cmd = [self.docker_bin, "stack", "services", name, "--format", "json"]
+        try:
+            completed = subprocess.run(
+                cmd,
+                cwd=self.project_dir,
+                env=self.build_env(env=env),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        except OSError as exc:
+            raise DockerError(f"Docker binary not found: {self.docker_bin}") from exc
+        if completed.returncode != 0:
+            return []
+        entries: list[dict[str, Any]] = []
+        for line in (completed.stdout or "").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                parsed = json.loads(line)
+                if isinstance(parsed, dict):
+                    entries.append(parsed)
+            except json.JSONDecodeError:
+                entries.append({"raw": line})
+        return entries
+
     def status(self, *, env: str | None = None) -> dict[str, Any]:
         """Return a combined status summary including resolved ports and compose services."""
         settings = self.load_settings(env=env)

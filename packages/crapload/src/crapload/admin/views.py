@@ -763,6 +763,51 @@ async def _collect_billing_data(db: DatabasePool | None) -> dict[str, Any]:
     return out
 
 
+async def _collect_swarm_data(app: Any, settings: Settings) -> dict[str, Any]:
+    swarm_client = getattr(app, "swarm_client", None) if app is not None else None
+    cli_commands = {
+        "status": "crapload swarm status",
+        "join_worker": "crapload swarm join-command --role worker",
+        "provision_worker": "sudo bash ops/provision.sh --swarm-worker --registry <tailscale-ip>:5000",
+        "scale_server": "crapload swarm scale server=3",
+        "drain_node": "crapload swarm drain <node-hostname>",
+        "activate_node": "crapload swarm activate <node-hostname>",
+        "label_node": "crapload swarm label <node-hostname> crapload.edge=true",
+    }
+    if swarm_client is not None:
+        snapshot = await swarm_client.get_cluster_snapshot()
+    elif settings.swarm_agent_url:
+        swarm_mod = _safe_import("crapload.swarm")
+        if swarm_mod is not None and hasattr(swarm_mod, "SwarmClient"):
+            client = swarm_mod.SwarmClient(
+                settings.swarm_agent_url,
+                token=settings.swarm_agent_token,
+            )
+            snapshot = await client.get_cluster_snapshot()
+        else:
+            snapshot = {
+                "available": False,
+                "swarm_active": False,
+                "error": "crapload.swarm module is unavailable",
+                "nodes": [],
+                "services": [],
+                "tasks": [],
+            }
+    else:
+        snapshot = {
+            "available": False,
+            "swarm_active": False,
+            "reason": "SWARM_AGENT_URL is not configured (single-node / local mode)",
+            "nodes": [],
+            "services": [],
+            "tasks": [],
+        }
+    result = dict(snapshot)
+    result["read_only"] = True
+    result["cli_commands"] = cli_commands
+    return result
+
+
 # ---------------------------------------------------------------------------
 # XSS-Safe Responsive Control Plane HTML Renderer
 # ---------------------------------------------------------------------------
@@ -984,6 +1029,7 @@ def _nav_items(prefix: str, site: AdminSite) -> list[tuple[str, str, str]]:
     items: list[tuple[str, str, str]] = [
         ("Overview", f"{base}/" if base else "/", "core"),
         ("Live Ops", f"{base}/ops", "core"),
+        ("Swarm Nodes", f"{base}/swarm", "ops"),
         ("Users & RBAC", f"{base}/users", "access"),
         ("Sessions", f"{base}/sessions", "access"),
         ("Jobs & Cron", f"{base}/jobs", "ops"),
@@ -1243,6 +1289,139 @@ def admin_router(site: AdminSite | None = None, prefix: str = "/admin") -> Route
             prefix=clean_prefix,
             title="Live Ops & Health",
             active_path=_p("/ops"),
+            body_html=body,
+        )
+
+    # -- Swarm Nodes & Cluster Health (Read-Only) -------------------------
+
+    async def swarm_handler(request: Request) -> Response:
+        await guard.authorize(request)
+        app, settings, _db, _redis, _metrics = _resolve_context(request)
+        swarm_data = await _collect_swarm_data(app, settings)
+        if _wants_json(request):
+            return JSONResponse(swarm_data)
+
+        nodes = list(swarm_data.get("nodes") or [])
+        services = list(swarm_data.get("services") or [])
+        tasks = list(swarm_data.get("tasks") or [])
+        ready_nodes = sum(1 for n in nodes if n.get("status") == "ready")
+        healthy_services = sum(
+            1
+            for s in services
+            if int(s.get("replicas_running") or 0) >= int(s.get("replicas_desired") or 0)
+            and int(s.get("replicas_desired") or 0) > 0
+        )
+        running_tasks = sum(1 for t in tasks if t.get("state") == "running")
+        cluster_label = "Active" if swarm_data.get("swarm_active") else "Unavailable"
+
+        notice = ""
+        if not swarm_data.get("available"):
+            reason = (
+                swarm_data.get("error") or swarm_data.get("reason") or "Swarm agent unreachable"
+            )
+            notice = (
+                '<div class="card" style="margin-bottom:1rem;border-color:#f59e0b;">'
+                f"<strong>Read-Only Cluster Telemetry:</strong> {escape_html(str(reason))}"
+                "</div>"
+            )
+        else:
+            cluster_id = str(swarm_data.get("cluster_id") or "-")
+            notice = (
+                '<div class="card" style="margin-bottom:1rem;">'
+                "<strong>Read-Only Cluster Telemetry</strong> — mutations run exclusively via "
+                f"<code>crapload swarm</code> CLI &middot; Cluster <code>{escape_html(cluster_id[:16])}</code>"
+                "</div>"
+            )
+
+        cards = (
+            '<div class="grid">'
+            f'<div class="card"><h3>Swarm State</h3><div class="metric-val">{escape_html(cluster_label)}</div></div>'
+            f'<div class="card"><h3>Nodes Ready</h3><div class="metric-val">{ready_nodes} / {len(nodes)}</div></div>'
+            f'<div class="card"><h3>Services Healthy</h3><div class="metric-val">{healthy_services} / {len(services)}</div></div>'
+            f'<div class="card"><h3>Running Tasks</h3><div class="metric-val">{running_tasks}</div></div>'
+            "</div>"
+        )
+
+        node_rows = [
+            {
+                "hostname": n.get("hostname", ""),
+                "role": ("manager (leader)" if n.get("is_leader") else n.get("role", "")),
+                "status": n.get("status", ""),
+                "availability": n.get("availability", ""),
+                "addr": n.get("addr", ""),
+                "resources": f"{n.get('cpus', 0)} vCPU / {n.get('memory_gib', 0)} GiB",
+                "labels": ", ".join(f"{k}={v}" for k, v in sorted((n.get("labels") or {}).items()))
+                or "-",
+                "cli_action": (
+                    f"crapload swarm activate {n.get('hostname', '')}"
+                    if n.get("availability") == "drain"
+                    else f"crapload swarm drain {n.get('hostname', '')}"
+                ),
+            }
+            for n in nodes
+        ]
+        service_rows = [
+            {
+                "name": s.get("name", ""),
+                "replicas": f"{s.get('replicas_running', 0)} / {s.get('replicas_desired', 0)}",
+                "image": s.get("image", ""),
+                "update_state": s.get("update_state", "stable"),
+                "ports": ", ".join(s.get("ports") or []) or "-",
+                "scale_cli": f"crapload swarm scale {s.get('name', '').split('_')[-1]}={max(1, int(s.get('replicas_desired') or 1))}",
+            }
+            for s in services
+        ]
+        attention_tasks = [
+            {
+                "service": t.get("service_name", ""),
+                "node": t.get("node_hostname", ""),
+                "desired": t.get("desired_state", ""),
+                "state": t.get("state", ""),
+                "detail": t.get("error") or t.get("message") or "-",
+            }
+            for t in tasks
+            if t.get("error")
+            or (t.get("desired_state") == "running" and t.get("state") != "running")
+        ][:20]
+
+        cli_cmds = swarm_data.get("cli_commands") or {}
+        scale_box = (
+            '<div class="card" style="margin-top:1rem;">'
+            "<h3>Scale-Out &amp; Node Management CLI Reference</h3>"
+            "<pre>"
+            + escape_html(
+                "\n".join(
+                    [
+                        f"# Add a worker VPS over Tailscale:\n{cli_cmds.get('join_worker', '')}",
+                        f"\n# Inspect cluster & scale stateless services:\n{cli_cmds.get('status', '')}\n{cli_cmds.get('scale_server', '')}",
+                        f"\n# Maintenance drain / label placement:\n{cli_cmds.get('drain_node', '')}\n{cli_cmds.get('label_node', '')}",
+                    ]
+                )
+            )
+            + "</pre></div>"
+        )
+
+        body = SafeHTML(
+            notice
+            + cards
+            + '<h2 style="font-size:1rem;margin:1rem 0 0.5rem;">Swarm Nodes</h2>'
+            + _render_kv_table(node_rows, "No Swarm nodes reported.")
+            + '<h2 style="font-size:1rem;margin:1rem 0 0.5rem;">Swarm Services</h2>'
+            + _render_kv_table(service_rows, "No Swarm services deployed.")
+            + (
+                '<h2 style="font-size:1rem;margin:1rem 0 0.5rem;">Attention Tasks</h2>'
+                + _render_kv_table(attention_tasks, "No failing tasks.")
+                if attention_tasks
+                else ""
+            )
+            + scale_box
+        )
+        return _render_shell(
+            request,
+            site=target_site,
+            prefix=clean_prefix,
+            title="Swarm Nodes & Cluster",
+            active_path=_p("/swarm"),
             body_html=body,
         )
 
@@ -2151,6 +2330,7 @@ def admin_router(site: AdminSite | None = None, prefix: str = "/admin") -> Route
         router.path(clean_prefix, overview_handler, name="admin:overview_noslash", methods=["GET"])
     router.path(_p("/"), overview_handler, name="admin:overview", methods=["GET"])
     router.path(_p("/ops"), ops_handler, name="admin:ops", methods=["GET"])
+    router.path(_p("/swarm"), swarm_handler, name="admin:swarm", methods=["GET"])
 
     router.path(
         _p("/models/<slug>/export"),

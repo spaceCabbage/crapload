@@ -260,6 +260,17 @@ class Settings:
 
     admin_enabled: bool = True
 
+    deploy_target: str = "swarm"
+    stack_name: str = "crapload"
+    server_replicas: int = 1
+    worker_replicas: int = 1
+    ssr_replicas: int = 1
+    uvicorn_workers: int = 1
+    registry_host: str = "127.0.0.1"
+    registry_port: int = 5000
+    swarm_agent_url: str = ""
+    swarm_agent_token: str = ""
+
     _data_dir: Path | None = field(default=None, repr=False)
     _logs_dir: Path | None = field(default=None, repr=False)
     _media_root: Path | None = field(default=None, repr=False)
@@ -356,6 +367,16 @@ class Settings:
             file_vars.update(parse_env_content(env_specific.read_text(encoding="utf-8")))
 
         merged: dict[str, str] = {**file_vars, **os.environ}
+        for key, file_path_raw in list(merged.items()):
+            if not key.endswith("_FILE") or len(key) <= 5:
+                continue
+            base_key = key[:-5]
+            existing_val = merged.get(base_key, "")
+            if existing_val.strip() != "":
+                continue
+            secret_path = Path(file_path_raw.strip())
+            if file_path_raw.strip() and secret_path.is_file():
+                merged[base_key] = secret_path.read_text(encoding="utf-8").strip()
 
         def get_str(key: str, default: str) -> str:
             return merged.get(key, default)
@@ -489,6 +510,16 @@ class Settings:
             alert_telegram_bot_token=get_str("ALERT_TELEGRAM_BOT_TOKEN", ""),
             alert_telegram_chat_id=get_str("ALERT_TELEGRAM_CHAT_ID", ""),
             admin_enabled=get_bool("ADMIN_ENABLED", True),
+            deploy_target=get_str("DEPLOY_TARGET", "swarm").strip().lower() or "swarm",
+            stack_name=get_str("STACK_NAME", "crapload").strip() or "crapload",
+            server_replicas=get_int("SERVER_REPLICAS", 1),
+            worker_replicas=get_int("WORKER_REPLICAS", 1),
+            ssr_replicas=get_int("SSR_REPLICAS", 1),
+            uvicorn_workers=get_int("UVICORN_WORKERS", 1),
+            registry_host=get_str("REGISTRY_HOST", "127.0.0.1").strip() or "127.0.0.1",
+            registry_port=get_int("REGISTRY_PORT", 5000),
+            swarm_agent_url=get_str("SWARM_AGENT_URL", "").strip(),
+            swarm_agent_token=get_str("SWARM_AGENT_TOKEN", "").strip(),
             _data_dir=get_path("DATA_DIR"),
             _logs_dir=get_path("LOGS_DIR"),
             _media_root=get_path("MEDIA_ROOT"),

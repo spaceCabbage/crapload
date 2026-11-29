@@ -29,6 +29,12 @@ dev = [
 [tool.hatch.build.targets.wheel]
 packages = ["packages/crapload/src/crapload"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"ops/provision.sh" = "crapload/templates/ops/provision.sh"
+"ops/deploy.sh" = "crapload/templates/ops/deploy.sh"
+"ops/backup.sh" = "crapload/templates/ops/backup.sh"
+"ops/swarm.sh" = "crapload/templates/ops/swarm.sh"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"

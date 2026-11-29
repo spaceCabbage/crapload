@@ -7,11 +7,15 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from crapload.jobs.queue import JobQueue, default_task_registry
+from crapload.logging import get_logger
 from crapload.orm.fields import utc_now
 
 if TYPE_CHECKING:
     from crapload.db.pool import DatabasePool
     from crapload.jobs.models import JobRecord
+    from crapload.redis import RedisClient
+
+_logger = get_logger("jobs.cron")
 
 _SHORTCUTS: dict[str, str] = {
     "@yearly": "0 0 1 1 *",
@@ -186,6 +190,8 @@ class CronScheduler:
         now: datetime | None = None,
         queue: JobQueue | None = None,
         db: DatabasePool | None = None,
+        *,
+        redis: RedisClient | None = None,
     ) -> list[JobRecord]:
         """Enqueue all due cron jobs for the current minute bucket (deduplicated per minute)."""
         current = now or utc_now()
@@ -198,6 +204,15 @@ class CronScheduler:
         for job in self.due_jobs(current):
             if self._last_run_minute.get(job.name) == minute_bucket:
                 continue
+            if redis is not None:
+                lock_key = f"crapload:cron:{job.name}:{minute_bucket.isoformat()}"
+                try:
+                    acquired = await redis.set(lock_key, "1", ex=65, nx=True)
+                    if not acquired:
+                        self._last_run_minute[job.name] = minute_bucket
+                        continue
+                except Exception as exc:
+                    _logger.warning("Cron Redis lock failed for %s: %s", job.name, exc)
             record = await jq.enqueue(
                 job.task_name,
                 payload=dict(job.payload),

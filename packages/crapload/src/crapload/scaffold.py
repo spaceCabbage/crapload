@@ -131,11 +131,30 @@ REDIS_PORT=6379
 REDIS_HOST_PORT=6379
 CADDY_HTTP_PORT=80
 CADDY_HTTPS_PORT=443
+
+# Single-Node -> Multi-Node Swarm Scale-Out
+DEPLOY_TARGET=swarm
+STACK_NAME={cleaned}
+REGISTRY_HOST=127.0.0.1
+REGISTRY_PORT=5000
+REGISTRY_USER=crapload
+REGISTRY_PASSWORD=
+IMAGE_TAG=latest
+SERVER_REPLICAS=1
+WORKER_REPLICAS=1
+SSR_REPLICAS=1
+UVICORN_WORKERS=1
+SWARM_AGENT_URL=http://swarm-agent:9099
+SWARM_AGENT_TOKEN=
 """
 
+    agent_token = secrets.token_urlsafe(32)
     env_local = env_example.replace(
         "SECRET_KEY=replace-with-32-plus-char-random-secret",
         f"SECRET_KEY={secret_key}",
+    ).replace(
+        "SWARM_AGENT_TOKEN=",
+        f"SWARM_AGENT_TOKEN={agent_token}",
     )
 
     resolved_repo = (repo_url or os.environ.get("CRAPLOAD_REPO") or DEFAULT_GITHUB_REPO).strip()
@@ -172,29 +191,29 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 ignore = ["E501"]
 """
 
-    compose_yml = """services:
+    compose_yml = f"""services:
   postgres:
     image: postgres:17-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-crapload}
-      POSTGRES_USER: ${POSTGRES_USER:-crapload}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-crapload}
+      POSTGRES_DB: ${{POSTGRES_DB:-{slug}}}
+      POSTGRES_USER: ${{POSTGRES_USER:-{slug}}}
+      POSTGRES_PASSWORD: ${{POSTGRES_PASSWORD:-{slug}}}
     ports:
-      - "${BIND_IP:-127.0.0.1}:${POSTGRES_HOST_PORT:-5432}:5432"
+      - "${{BIND_IP:-127.0.0.1}}:${{POSTGRES_HOST_PORT:-5432}}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-crapload}"]
+      test: ["CMD-SHELL", "pg_isready -U ${{POSTGRES_USER:-{slug}}}"]
       interval: 5s
       timeout: 5s
       retries: 10
 
-  redis:
+  valkey:
     image: valkey/valkey:8-alpine
     restart: unless-stopped
     ports:
-      - "${BIND_IP:-127.0.0.1}:${REDIS_HOST_PORT:-6379}:6379"
+      - "${{BIND_IP:-127.0.0.1}}:${{REDIS_HOST_PORT:-6379}}:6379"
     volumes:
       - valkey_data:/data
     healthcheck:
@@ -204,6 +223,7 @@ ignore = ["E501"]
       retries: 10
 
   server:
+    image: ${{REGISTRY_HOST:-127.0.0.1}}:${{REGISTRY_PORT:-5000}}/{cleaned}-server:${{IMAGE_TAG:-latest}}
     build:
       context: .
       dockerfile: Dockerfile
@@ -212,23 +232,311 @@ ignore = ["E501"]
       - .env
     environment:
       POSTGRES_HOST: postgres
-      REDIS_HOST: redis
+      REDIS_HOST: valkey
     ports:
-      - "${BIND_IP:-127.0.0.1}:${SERVER_PORT:-8000}:${SERVER_PORT:-8000}"
+      - "${{BIND_IP:-127.0.0.1}}:${{SERVER_PORT:-8000}}:${{SERVER_PORT:-8000}}"
     depends_on:
       postgres:
         condition: service_healthy
-      redis:
+      valkey:
         condition: service_healthy
     volumes:
       - ./data:/app/data
+
+  ssr:
+    image: ${{REGISTRY_HOST:-127.0.0.1}}:${{REGISTRY_PORT:-5000}}/{cleaned}-ssr:${{IMAGE_TAG:-latest}}
+    build:
+      context: .
+      dockerfile: Dockerfile.ssr
+    restart: unless-stopped
+
+  caddy:
+    image: ${{REGISTRY_HOST:-127.0.0.1}}:${{REGISTRY_PORT:-5000}}/{cleaned}-caddy:${{IMAGE_TAG:-latest}}
+    build:
+      context: .
+      dockerfile: Dockerfile.caddy
+    restart: unless-stopped
 
 volumes:
   postgres_data:
   valkey_data:
 """
 
-    makefile = """.PHONY: setup up down restart logs migrations migrate rollback superuser seed generate test lint format check
+    stack_yml = f"""services:
+  registry:
+    image: registry:2
+    environment:
+      REGISTRY_STORAGE_DELETE_ENABLED: "true"
+      REGISTRY_AUTH: htpasswd
+      REGISTRY_AUTH_HTPASSWD_REALM: Crapload Swarm Registry
+      REGISTRY_AUTH_HTPASSWD_PATH: /auth/htpasswd
+    ports:
+      - target: 5000
+        published: ${{REGISTRY_PORT:-5000}}
+        protocol: tcp
+        mode: host
+    volumes:
+      - registry_data:/var/lib/registry
+      - ./data/registry:/auth:ro
+    networks:
+      - internal
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.crapload.registry == true
+
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${{POSTGRES_DB:-{slug}}}
+      POSTGRES_USER: ${{POSTGRES_USER:-{slug}}}
+      POSTGRES_PASSWORD: ${{POSTGRES_PASSWORD:-{slug}}}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - internal
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.crapload.data == true
+
+  valkey:
+    image: valkey/valkey:8-alpine
+    volumes:
+      - valkey_data:/data
+    networks:
+      - internal
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.crapload.data == true
+
+  swarm-agent:
+    image: ${{REGISTRY_HOST:-127.0.0.1}}:${{REGISTRY_PORT:-5000}}/{cleaned}-server:${{IMAGE_TAG:-latest}}
+    command: ["uv", "run", "crapload", "swarm-agent", "--host", "0.0.0.0", "--port", "9099"]
+    environment:
+      SWARM_AGENT_TOKEN: ${{SWARM_AGENT_TOKEN:-}}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - internal
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.role == manager
+
+  server:
+    image: ${{REGISTRY_HOST:-127.0.0.1}}:${{REGISTRY_PORT:-5000}}/{cleaned}-server:${{IMAGE_TAG:-latest}}
+    user: "10001:10001"
+    cap_drop:
+      - ALL
+    env_file:
+      - .env
+    environment:
+      POSTGRES_HOST: postgres
+      REDIS_HOST: valkey
+      SERVER_HOST: 0.0.0.0
+      SERVER_PORT: ${{SERVER_PORT:-8000}}
+      SWARM_AGENT_URL: http://swarm-agent:9099
+      SWARM_AGENT_TOKEN: ${{SWARM_AGENT_TOKEN:-}}
+    command: >
+      sh -c 'exec uv run uvicorn server.app:app --host 0.0.0.0 --port ${{SERVER_PORT:-8000}} --workers ${{UVICORN_WORKERS:-1}} --proxy-headers'
+    volumes:
+      - ./data:/app/data
+    networks:
+      - internal
+    deploy:
+      replicas: ${{SERVER_REPLICAS:-1}}
+      update_config:
+        parallelism: 1
+        delay: 5s
+        order: start-first
+        failure_action: rollback
+
+  worker:
+    image: ${{REGISTRY_HOST:-127.0.0.1}}:${{REGISTRY_PORT:-5000}}/{cleaned}-server:${{IMAGE_TAG:-latest}}
+    user: "10001:10001"
+    cap_drop:
+      - ALL
+    env_file:
+      - .env
+    environment:
+      POSTGRES_HOST: postgres
+      REDIS_HOST: valkey
+    command: ["uv", "run", "crapload", "worker"]
+    volumes:
+      - ./data:/app/data
+    networks:
+      - internal
+    deploy:
+      replicas: ${{WORKER_REPLICAS:-1}}
+
+  cron:
+    image: ${{REGISTRY_HOST:-127.0.0.1}}:${{REGISTRY_PORT:-5000}}/{cleaned}-server:${{IMAGE_TAG:-latest}}
+    user: "10001:10001"
+    cap_drop:
+      - ALL
+    env_file:
+      - .env
+    environment:
+      POSTGRES_HOST: postgres
+      REDIS_HOST: valkey
+    command: ["uv", "run", "crapload", "worker", "--cron"]
+    volumes:
+      - ./data:/app/data
+    networks:
+      - internal
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.crapload.data == true
+
+  ssr:
+    image: ${{REGISTRY_HOST:-127.0.0.1}}:${{REGISTRY_PORT:-5000}}/{cleaned}-ssr:${{IMAGE_TAG:-latest}}
+    user: "1000:1000"
+    cap_drop:
+      - ALL
+    networks:
+      - internal
+    deploy:
+      replicas: ${{SSR_REPLICAS:-1}}
+
+  caddy:
+    image: ${{REGISTRY_HOST:-127.0.0.1}}:${{REGISTRY_PORT:-5000}}/{cleaned}-caddy:${{IMAGE_TAG:-latest}}
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    environment:
+      DOMAIN: ${{DOMAIN:-localhost}}
+      SERVER_PORT: ${{SERVER_PORT:-8000}}
+    ports:
+      - target: 80
+        published: ${{CADDY_HTTP_PORT:-80}}
+        protocol: tcp
+        mode: host
+      - target: 443
+        published: ${{CADDY_HTTPS_PORT:-443}}
+        protocol: tcp
+        mode: host
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - internal
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.crapload.edge == true
+
+volumes:
+  registry_data:
+  postgres_data:
+  valkey_data:
+  caddy_data:
+  caddy_config:
+
+networks:
+  internal:
+    driver: overlay
+    attachable: true
+    driver_opts:
+      encrypted: "true"
+"""
+
+    stack_dev_yml = """services:
+  postgres:
+    ports:
+      - "${BIND_IP:-127.0.0.1}:${POSTGRES_HOST_PORT:-5432}:5432"
+
+  valkey:
+    ports:
+      - "${BIND_IP:-127.0.0.1}:${REDIS_HOST_PORT:-6379}:6379"
+
+  server:
+    command: >
+      uv run uvicorn server.app:app --host 0.0.0.0 --port ${SERVER_PORT:-8000} --reload
+    ports:
+      - "${BIND_IP:-127.0.0.1}:${SERVER_PORT:-8000}:${SERVER_PORT:-8000}"
+    volumes:
+      - ./server:/app/server
+      - ./data:/app/data
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.role == manager
+
+  worker:
+    volumes:
+      - ./server:/app/server
+      - ./data:/app/data
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.role == manager
+"""
+
+    dockerfile = """FROM python:3.13-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+RUN groupadd --gid 10001 app && useradd --uid 10001 --gid app --create-home app && pip install --no-cache-dir uv==0.6.14
+WORKDIR /app
+COPY pyproject.toml uv.lock* ./
+RUN uv sync --no-dev
+COPY server ./server
+RUN mkdir -p /app/data/logs /app/data/mediafiles /app/data/staticfiles && chown -R app:app /app
+USER app
+EXPOSE 8000
+"""
+
+    caddy_dockerfile = """FROM oven/bun:1.2-alpine AS assets
+WORKDIR /app/client
+COPY client/package.json client/bun.lock* ./
+RUN bun install
+COPY client ./
+RUN bun run build
+
+FROM caddy:2-alpine
+COPY Caddyfile /etc/caddy/Caddyfile
+COPY --from=assets /app/client/dist /srv/static
+"""
+
+    ssr_dockerfile = """FROM oven/bun:1.2-alpine
+WORKDIR /app/client
+COPY client/package.json client/bun.lock* ./
+RUN bun install
+COPY client ./
+RUN bun run build || true
+USER 1000:1000
+EXPOSE 4173
+CMD ["bun", "run", "dev"]
+"""
+
+    caddyfile = """{
+\tauto_https disable_redirects
+}
+
+{$DOMAIN:localhost} {
+\tencode zstd gzip
+\thandle /assets/* {
+\t\troot * /srv/static
+\t\tfile_server
+\t}
+\thandle {
+\t\treverse_proxy server:{$SERVER_PORT:8000}
+\t}
+}
+"""
+
+    makefile = f""".PHONY: setup up up-ts dev down swarm-init swarm-join-cmd swarm-status scale sync-secrets logs migrations migrate rollback superuser seed generate test lint format check
 
 setup:
 \t@test -f .env || cp .env.example .env
@@ -236,16 +544,34 @@ setup:
 \t@uv sync
 
 up:
-\t@uv run crapload up
+\t@uv run crapload swarm up --stack {cleaned}
+
+up-ts:
+\t@uv run crapload swarm up --ts --stack {cleaned}
+
+dev:
+\t@uv run crapload swarm up --dev --stack {cleaned}
 
 down:
-\t@uv run crapload down
+\t@uv run crapload swarm down --stack {cleaned}
 
-restart:
-\t@uv run crapload restart
+swarm-init:
+\t@uv run crapload swarm init --stack {cleaned}
+
+swarm-join-cmd:
+\t@uv run crapload swarm join-command --role worker
+
+swarm-status:
+\t@uv run crapload swarm status
+
+scale:
+\t@uv run crapload swarm scale server=2
+
+sync-secrets:
+\t@uv run crapload swarm sync-secrets
 
 logs:
-\t@uv run crapload logs --tail 100
+\t@docker service logs -f --tail=100 {cleaned}_server
 
 migrations:
 \t@uv run crapload migrations
@@ -567,8 +893,27 @@ async def test_status_endpoint() -> None:
     _write_file(root / ".gitignore", gitignore)
     _write_file(root / "pyproject.toml", pyproject)
     _write_file(root / "docker-compose.yml", compose_yml)
+    _write_file(root / "docker-stack.yml", stack_yml)
+    _write_file(root / "docker-stack.dev.yml", stack_dev_yml)
+    _write_file(root / "Dockerfile", dockerfile)
+    _write_file(root / "Dockerfile.caddy", caddy_dockerfile)
+    _write_file(root / "Dockerfile.ssr", ssr_dockerfile)
+    _write_file(root / "Caddyfile", caddyfile)
     _write_file(root / "Makefile", makefile)
     _write_file(root / "AGENTS.md", _load_agents_template(cleaned))
+
+    for ops_name in ("provision.sh", "deploy.sh", "backup.sh", "swarm.sh"):
+        for candidate in (
+            Path(__file__).resolve().parent / "templates" / "ops" / ops_name,
+            Path(__file__).resolve().parents[4] / "ops" / ops_name,
+        ):
+            if candidate.is_file():
+                _write_file(
+                    root / "ops" / ops_name,
+                    candidate.read_text(encoding="utf-8"),
+                    executable=True,
+                )
+                break
     agent_plugin_json = """{
   "name": "crapload-app",
   "description": "Crapload stdio MCP server and workflow integration for this application."

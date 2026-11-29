@@ -129,34 +129,44 @@ def _discover_app(
 
 
 def _check_compose_port_leaks(project_dir: Path) -> dict[str, Any]:
-    for name in ("docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"):
+    checked_files: list[str] = []
+    leaks: list[str] = []
+    for name in (
+        "docker-stack.yml",
+        "docker-stack.dev.yml",
+        "docker-compose.yml",
+        "docker-compose.yaml",
+        "compose.yml",
+        "compose.yaml",
+    ):
         compose_path = project_dir / name
         if not compose_path.is_file():
             continue
-        leaks: list[str] = []
+        checked_files.append(name)
         for idx, line in enumerate(compose_path.read_text(encoding="utf-8").splitlines(), start=1):
             stripped = line.strip()
             if not stripped or stripped.startswith("#"):
                 continue
             if _EXPLICIT_ZERO_PORT_RE.search(stripped) or _PORT_LEAK_RE.match(stripped):
                 leaks.append(f"{name}:{idx}: {stripped}")
-        if leaks:
-            return {
-                "name": "compose:ports",
-                "status": "error",
-                "detail": f"Unsafe DB/Redis port binding(s): {'; '.join(leaks)}",
-                "required": True,
-            }
+    if leaks:
+        return {
+            "name": "compose:ports",
+            "status": "error",
+            "detail": f"Unsafe DB/Redis port binding(s): {'; '.join(leaks)}",
+            "required": True,
+        }
+    if checked_files:
         return {
             "name": "compose:ports",
             "status": "ok",
-            "detail": f"{name} binds DB/Redis privately",
+            "detail": f"{', '.join(checked_files)} bind DB/Redis privately",
             "required": True,
         }
     return {
         "name": "compose:ports",
         "status": "ok",
-        "detail": "no compose file in cwd",
+        "detail": "no compose or stack file in cwd",
         "required": False,
     }
 
@@ -259,6 +269,7 @@ def _run_doctor(project_dir: Path | str = ".") -> dict[str, Any]:
             }
         )
 
+    settings: Settings | None = None
     try:
         settings = Settings.from_env(base_dir=root)
         settings.validate()
@@ -296,6 +307,55 @@ def _run_doctor(project_dir: Path | str = ".") -> dict[str, Any]:
                 "required": True,
             }
         )
+
+    if settings is not None:
+        estimated_conns = (
+            max(1, settings.server_replicas)
+            * max(1, settings.uvicorn_workers)
+            * max(1, settings.database_pool_max)
+        )
+        checks.append(
+            {
+                "name": "swarm:db_pool_budget",
+                "status": "warn" if estimated_conns > 80 else "ok",
+                "detail": (
+                    f"{estimated_conns} max DB connections ({settings.server_replicas}x"
+                    f"{settings.uvicorn_workers}x{settings.database_pool_max}); "
+                    + (
+                        "exceeds 80 — lower DATABASE_POOL_MAX or add PgBouncer"
+                        if estimated_conns > 80
+                        else "within safe Postgres budget"
+                    )
+                ),
+                "required": False,
+            }
+        )
+        needs_shared_media = settings.server_replicas > 1 and (
+            settings.media_backend.strip().lower() != "s3" or not settings.s3_bucket.strip()
+        )
+        checks.append(
+            {
+                "name": "swarm:media_storage",
+                "status": "warn" if needs_shared_media else "ok",
+                "detail": (
+                    f"SERVER_REPLICAS={settings.server_replicas} without S3/R2 "
+                    "(set MEDIA_BACKEND=s3 and S3_BUCKET for multi-node media)"
+                    if needs_shared_media
+                    else "single-replica local or S3/R2 shared media ready"
+                ),
+                "required": False,
+            }
+        )
+
+    stack_present = (root / "docker-stack.yml").is_file() or (root / "docker-stack.yaml").is_file()
+    checks.append(
+        {
+            "name": "swarm:stack_file",
+            "status": "ok",
+            "detail": "docker-stack.yml present" if stack_present else "not present in cwd",
+            "required": False,
+        }
+    )
 
     compose_check = _check_compose_port_leaks(root)
     if compose_check["status"] == "error":
@@ -365,6 +425,7 @@ def _run_doctor(project_dir: Path | str = ".") -> dict[str, Any]:
 def _find_ops_script(name: str, project_dir: Path) -> Path:
     candidates = [
         project_dir / "ops" / name,
+        Path(__file__).resolve().parent / "templates" / "ops" / name,
         Path(__file__).resolve().parents[4] / "ops" / name,
     ]
     for candidate in candidates:
@@ -375,7 +436,9 @@ def _find_ops_script(name: str, project_dir: Path) -> Path:
 
 def _exec_ops_script(script_name: str, extra_args: Sequence[str], project_dir: Path) -> int:
     script = _find_ops_script(script_name, project_dir)
-    proc = subprocess.run(["bash", str(script), *extra_args], cwd=project_dir, check=False)
+    env = dict(os.environ)
+    env.setdefault("APP_ROOT", str(project_dir))
+    proc = subprocess.run(["bash", str(script), *extra_args], cwd=project_dir, env=env, check=False)
     return proc.returncode
 
 
@@ -783,8 +846,20 @@ def build_parser() -> argparse.ArgumentParser:
         help="Project root directory (defaults to current working directory)",
     )
 
+    p_agent = subparsers.add_parser(
+        "swarm-agent",
+        help="Run read-only allowlisted Docker Swarm telemetry agent sidecar",
+    )
+    p_agent.add_argument("--host", default="0.0.0.0", help="Bind host address")
+    p_agent.add_argument("--port", type=int, default=9099, help="Listen port")
+    p_agent.add_argument(
+        "--socket",
+        default="/var/run/docker.sock",
+        help="Path to Docker Engine Unix socket",
+    )
+
     # ops script wrappers
-    for ops_cmd in ("provision", "deploy", "backup", "restore"):
+    for ops_cmd in ("provision", "deploy", "backup", "restore", "swarm"):
         subparsers.add_parser(ops_cmd, help=f"Delegate to ops/{ops_cmd}.sh")
 
     return parser
@@ -795,7 +870,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     raw_argv = list(argv) if argv is not None else sys.argv[1:]
 
-    if raw_argv and raw_argv[0] in {"provision", "deploy", "backup", "restore"}:
+    if raw_argv and raw_argv[0] in {"provision", "deploy", "backup", "restore", "swarm"}:
         cmd_name = raw_argv[0]
         extra = raw_argv[1:]
         project_dir = Path.cwd().resolve()
@@ -941,6 +1016,20 @@ def main(argv: Sequence[str] | None = None) -> int:
             from crapload.mcp_server import MCPServer
 
             return MCPServer(project_dir=args.project_dir).serve_stdio()
+
+        if args.command == "swarm-agent":
+            from crapload.swarm import serve_swarm_agent
+
+            settings = Settings.from_env(base_dir=Path.cwd().resolve())
+            asyncio.run(
+                serve_swarm_agent(
+                    host=args.host,
+                    port=args.port,
+                    token=settings.swarm_agent_token,
+                    docker_socket=args.socket,
+                )
+            )
+            return 0
 
     except (CLIError, ScaffoldError, DockerError, ConfigError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
